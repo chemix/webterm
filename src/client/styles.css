@@ -16,14 +16,12 @@
   --danger-strong: #991e14;
   --success: #16803c;
   --warning: #a15c00;
-  --term-bg: #080b0d;
-  --term-line: #252b31;
 
   /* Text-on-fill colors (kvůli dark mode přepnutí). */
   --on-accent: #ffffff;
   --on-danger: #ffffff;
 
-  /* Translucent surface — sdíleno trigger tlačítky (more/actions/command). */
+  /* Translucent surface — sdíleno trigger tlačítky (more/command). */
   --surface-translucent: rgba(255, 255, 255, 0.34);
 
   /* Accent-tinted borders pro aktivní stavy v command palette. */
@@ -34,7 +32,7 @@
   --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Radius scale — od interního detailu po pill. */
+  /* Radius scale. */
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -75,7 +73,6 @@
     --danger-strong: #f0625f;
     --success: #4ade80;
     --warning: #fbbf24;
-    /* term-bg / term-line zůstávají konstantní — terminál je vždy tmavý. */
     --surface-translucent: rgba(255, 255, 255, 0.04);
     --on-accent: #0e1014;
     --on-danger: #0e1014;
@@ -112,8 +109,6 @@ body {
   padding: 2em;
 }
 
-.topbar,
-.footer,
 .terminal-panel,
 .token-form,
 .message {
@@ -122,74 +117,14 @@ body {
   border-radius: var(--radius-md);
 }
 
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.75rem 1rem;
-  border-left: 4px solid var(--line-strong);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
-.brand .logo {
-  color: var(--accent);
-  font-family: var(--font-mono);
-}
-
-.actions {
-  margin-left: auto;
-  position: relative;
-}
-
-.actions-menu {
-  position: relative;
-}
-
-.actions-menu summary {
-  background: var(--surface-translucent);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  cursor: pointer;
-  font: inherit;
-  list-style: none;
-  min-width: 3rem;
-  padding: 0.4rem 0.8rem;
-  text-align: center;
-  transition: var(--transition-base);
-}
-
-.actions-menu summary::-webkit-details-marker {
-  display: none;
-}
-
-/* .actions-menu__popup surface is defined alongside .more-menu__popup further
-   down so both dropdowns share the same shadcn-inspired styling. */
-
-/* Buttons inside the command palette keep their own bespoke styling. */
+/* Reset pro tlačítka uvnitř .command-picker — cursor a font dědí se
+   selektivně přes .command-picker__trigger / .command-categories. */
 .command-picker button {
-  background: var(--surface-translucent);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-sm);
-  color: var(--text);
   cursor: pointer;
   font: inherit;
-  padding: 0.4rem 0.8rem;
-  transition: var(--transition-base);
 }
 
 /* === Button component (shadcn-inspired) =============================== */
-/* Reusable button — see /design-system for the full gallery.
-   Variants: --default · --secondary · --destructive · --outline ·
-             --ghost · --link
-   Sizes:    --sm · (default) · --lg, plus --icon for square icon buttons. */
 .btn {
   align-items: center;
   border: 1px solid transparent;
@@ -241,30 +176,6 @@ body {
   border-color: var(--accent-strong);
 }
 
-/* Variant — secondary (muted fill) */
-.btn--secondary {
-  background: var(--panel-2);
-  border-color: var(--line-soft);
-}
-.btn--secondary:hover {
-  background: var(--line-soft);
-}
-
-/* Variant — destructive */
-.btn--destructive {
-  background: var(--danger);
-  border-color: var(--danger);
-  box-shadow: var(--shadow-md);
-  color: var(--on-danger);
-}
-.btn--destructive:hover {
-  background: var(--danger-strong);
-  border-color: var(--danger-strong);
-}
-.btn--destructive:focus-visible {
-  box-shadow: var(--ring-danger);
-}
-
 /* Variant — outline */
 .btn--outline {
   background: var(--panel);
@@ -286,23 +197,7 @@ body {
   color: var(--accent);
 }
 
-/* Variant — link */
-.btn--link {
-  background: transparent;
-  color: var(--accent);
-  height: auto;
-  padding: 0;
-}
-.btn--link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.btn--link:focus-visible {
-  border-color: transparent;
-  border-radius: var(--radius-xs);
-}
-
-/* Sizes */
+/* Size — sm */
 .btn--sm {
   border-radius: var(--radius-sm);
   font-size: 0.8rem;
@@ -310,77 +205,9 @@ body {
   height: 1.8rem;
   padding: 0 0.65rem;
 }
-.btn--lg {
-  border-radius: var(--radius-sm);
-  font-size: 0.92rem;
-  height: 2.5rem;
-  padding: 0 1.25rem;
-}
-.btn--icon {
-  padding: 0;
-  width: 2.1rem;
-}
-.btn--icon.btn--sm {
-  width: 1.8rem;
-}
-.btn--icon.btn--lg {
-  width: 2.5rem;
-}
 
-/* Button group — adjacent buttons share an edge; only outer corners round */
-.btn-group {
-  align-items: center;
-  display: inline-flex;
-}
-.btn-group--vertical {
-  align-items: stretch;
-  flex-direction: column;
-}
-.btn-group > .btn {
-  border-radius: 0;
-  position: relative;
-}
-.btn-group > .btn:hover,
-.btn-group > .btn:focus-visible {
-  z-index: 1;
-}
-.btn-group:not(.btn-group--vertical) > .btn + .btn {
-  margin-left: -1px;
-}
-.btn-group:not(.btn-group--vertical) > .btn:first-child {
-  border-bottom-left-radius: var(--radius-sm);
-  border-top-left-radius: var(--radius-sm);
-}
-.btn-group:not(.btn-group--vertical) > .btn:last-child {
-  border-bottom-right-radius: var(--radius-sm);
-  border-top-right-radius: var(--radius-sm);
-}
-.btn-group--vertical > .btn + .btn {
-  margin-top: -1px;
-}
-.btn-group--vertical > .btn:first-child {
-  border-top-left-radius: var(--radius-sm);
-  border-top-right-radius: var(--radius-sm);
-}
-.btn-group--vertical > .btn:last-child {
-  border-bottom-left-radius: var(--radius-sm);
-  border-bottom-right-radius: var(--radius-sm);
-}
-.btn-group__separator {
-  align-self: stretch;
-  background: var(--line);
-  flex: 0 0 auto;
-  width: 1px;
-}
-.btn-group--vertical > .btn-group__separator {
-  height: 1px;
-  width: auto;
-}
-
-/* Menu items — a .btn nested inside a dropdown popup acts as a menu row:
-   tighter, lighter, left-aligned, with a subtle accent highlight on hover. */
-.more-menu__popup .btn,
-.actions-menu__popup .btn {
+/* Menu items — .btn uvnitř .more-menu__popup je řádka menu. */
+.more-menu__popup .btn {
   border-radius: var(--radius-xs);
   font-size: 0.84rem;
   font-weight: 400;
@@ -392,17 +219,14 @@ body {
 }
 
 .more-menu__popup .btn:hover,
-.actions-menu__popup .btn:hover,
-.more-menu__popup .btn:focus-visible,
-.actions-menu__popup .btn:focus-visible {
+.more-menu__popup .btn:focus-visible {
   background: var(--accent-soft);
   border-color: transparent;
   box-shadow: none;
   color: var(--accent);
 }
 
-.more-menu__popup .btn:disabled,
-.actions-menu__popup .btn:disabled {
+.more-menu__popup .btn:disabled {
   background: transparent;
   color: var(--muted);
 }
@@ -415,16 +239,14 @@ body {
 .more-menu summary:hover,
 .more-menu summary:focus-visible,
 .command-picker button:hover:not(:disabled),
-.command-picker button:focus-visible:not(:disabled),
-.actions-menu summary:hover,
-.actions-menu summary:focus-visible {
+.command-picker button:focus-visible:not(:disabled) {
   background: var(--panel-2);
   border-color: var(--accent);
   color: var(--accent);
   outline: none;
 }
 
-/* === Input component (shadcn-inspired) ============================== */
+/* === Input component ============================================== */
 .input {
   background: var(--panel-soft);
   border: 1px solid var(--line);
@@ -446,7 +268,6 @@ body {
 }
 .input:disabled { opacity: 0.5; pointer-events: none; }
 
-.input--sm { font-size: 0.84rem; height: 1.8rem; padding: 0 0.6rem; }
 .input--lg { font-size: 0.98rem; height: 2.5rem; padding: 0 0.9rem; border-radius: var(--radius-md); }
 
 .status {
@@ -559,7 +380,7 @@ body {
 .command-picker .command-picker__trigger {
   align-items: center;
   background: var(--surface-translucent);
-  border-color: var(--line-soft);
+  border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm);
   color: var(--muted);
   display: inline-flex;
@@ -916,11 +737,7 @@ body {
   display: none;
 }
 
-/* Dropdown menu surface — shared by .more-menu and the legacy .actions-menu.
-   shadcn-inspired: soft rounded card with slim border and a medium drop
-   shadow that lifts it cleanly off the panel. */
-.more-menu__popup,
-.actions-menu__popup {
+.more-menu__popup {
   background: var(--panel);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-md);
@@ -931,12 +748,6 @@ body {
   right: 0;
   top: calc(100% + 0.4rem);
   z-index: 40;
-}
-
-/* Non-.btn menu items (legacy) — keep them filling the popup width. */
-.more-menu__popup button,
-.actions-menu__popup button {
-  width: 100%;
 }
 
 .token-form,
@@ -961,22 +772,6 @@ body {
   color: var(--danger);
 }
 
-.footer {
-  display: flex;
-  gap: 1rem;
-  padding: 0.65rem 1rem;
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  color: var(--muted);
-  flex-wrap: wrap;
-  border-left: 4px solid var(--line-strong);
-}
-
-.footer .warn {
-  margin-left: auto;
-  color: var(--warning);
-}
-
 code {
   background: var(--panel-2);
   padding: 0.1rem 0.35rem;
@@ -988,17 +783,6 @@ code {
 @media (max-width: 720px) {
   .app {
     padding: 1em;
-  }
-
-  .topbar,
-  .footer {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .actions,
-  .footer .warn {
-    margin-left: 0;
   }
 
   .command-menu {

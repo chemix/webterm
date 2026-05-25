@@ -1,5 +1,4 @@
 import index from "./client/index.html";
-import designSystem from "./client/design-system.html";
 import { isAuthorized } from "./auth";
 import { createPtySession, type PtySession } from "./pty-session";
 import { encodeServerMessage, parseClientMessage } from "./protocol";
@@ -36,7 +35,6 @@ const server = Bun.serve<WsData>({
   port,
   routes: {
     "/": index,
-    "/design-system": designSystem,
     "/healthz": () => Response.json({ ok: true }),
     "/wterm.wasm": () =>
       new Response(wasmFile, {
