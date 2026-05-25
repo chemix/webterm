@@ -516,10 +516,17 @@ export function TerminalPanel({
         return;
       }
 
-      const numericShortcut = Number(event.key);
-      if ((event.ctrlKey || event.metaKey) && numericShortcut >= 1 && numericShortcut <= commandCategories.length - 1) {
-        event.preventDefault();
-        setSelectedCategory(commandCategories[numericShortcut] ?? "All");
+      if (event.ctrlKey || event.metaKey) {
+        if (event.key === "0" || event.key === "`") {
+          event.preventDefault();
+          setSelectedCategory("All");
+          return;
+        }
+        const numericShortcut = Number(event.key);
+        if (numericShortcut >= 1 && numericShortcut <= commandCategories.length - 1) {
+          event.preventDefault();
+          setSelectedCategory(commandCategories[numericShortcut] ?? "All");
+        }
       }
     };
 
