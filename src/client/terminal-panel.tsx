@@ -587,7 +587,7 @@ export function TerminalPanel({
             onClick={() => setIsCommandPickerOpen((open) => !open)}
           >
             <span>Commands</span>
-            <kbd>Ctrl K</kbd>
+            <kbd className="kbd">Ctrl K</kbd>
           </button>
 
           {isCommandPickerOpen && (
@@ -603,7 +603,7 @@ export function TerminalPanel({
                   <span>Fuzzy hledání • šipky pro výběr • Enter vloží příkaz</span>
                 </div>
                 <button
-                  className="command-palette__close"
+                  className="command-palette__close kbd"
                   type="button"
                   aria-label="Zavřít command panel"
                   onClick={() => {
@@ -625,6 +625,7 @@ export function TerminalPanel({
                   onKeyDown={handleSearchKeyDown}
                   aria-controls="command-results"
                   aria-activedescendant={filteredCommands[activeCommandIndex] ? `command-${activeCommandIndex}` : undefined}
+                  className="input input--lg"
                 />
               </label>
 
@@ -638,7 +639,7 @@ export function TerminalPanel({
                   >
                     <span>{category}</span>
                     <em>{categoryCounts.get(category) ?? 0}</em>
-                    {index > 0 && <kbd>Ctrl {index}</kbd>}
+                    {index > 0 && <kbd className="kbd">Ctrl {index}</kbd>}
                   </button>
                 ))}
               </div>

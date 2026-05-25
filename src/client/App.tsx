@@ -86,6 +86,7 @@ export function App() {
               placeholder="WEBTERM_TOKEN"
               autoComplete="off"
               autoFocus
+              className="input input--lg"
             />
             <button type="submit" className="btn btn--default">
               Connect

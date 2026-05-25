@@ -44,7 +44,7 @@
 .ds-toc a {
   background: var(--panel-2);
   border: 1px solid var(--line-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--muted);
   font-size: 0.78rem;
   padding: 0.26rem 0.62rem;
@@ -80,7 +80,7 @@
 
 .ds-block__label {
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.72rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -92,7 +92,7 @@
 .ds-stage {
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-md);
   padding: 1.4rem;
 }
 
@@ -112,7 +112,7 @@
 
 .ds-swatch {
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
   background: var(--panel);
 }
@@ -127,14 +127,14 @@
 }
 
 .ds-swatch__name {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
   font-weight: 650;
 }
 
 .ds-swatch__value {
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.74rem;
 }
 
@@ -164,9 +164,9 @@
 .ds-term {
   background: var(--term-bg);
   border: 1px solid var(--term-line);
-  border-radius: 2px;
+  border-radius: var(--radius-md);
   color: #d4d8d2;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.84rem;
   line-height: 1.5;
   padding: 0.8rem 1rem;

@@ -27,11 +27,34 @@ const colorTokens: ColorToken[] = [
   { name: "--muted", value: "#626760", note: "Secondary text" },
   { name: "--accent", value: "#2458a6", note: "Links, focus" },
   { name: "--accent-soft", value: "#e7eefb", note: "Accent fill" },
+  { name: "--accent-strong", value: "#1f4c8f", note: "Accent hover" },
   { name: "--danger", value: "#b42318", note: "Errors" },
+  { name: "--danger-strong", value: "#991e14", note: "Destructive hover" },
   { name: "--success", value: "#16803c", note: "Connected" },
   { name: "--warning", value: "#a15c00", note: "Connecting / warn" },
+  { name: "--on-accent", value: "#ffffff", note: "Text na accent fillu" },
+  { name: "--on-danger", value: "#ffffff", note: "Text na danger fillu" },
   { name: "--term-bg", value: "#080b0d", note: "Terminal screen" },
   { name: "--term-line", value: "#252b31", note: "Terminal border" },
+];
+
+const radiusTokens: Array<{ name: string; value: string; note: string }> = [
+  { name: "--radius-xs", value: "4px", note: "Vnitřní detail — kbd, code, drobné chipy" },
+  { name: "--radius-sm", value: "6px", note: "Tlačítka, inputy, trigger ovládací prvky" },
+  { name: "--radius-md", value: "8px", note: "Surface kontejnery — panely, dropdowny" },
+  { name: "--radius-lg", value: "14px", note: "Velký floating panel (command palette)" },
+  { name: "--radius-pill", value: "999px", note: "Pill chips, tagy, status dot" },
+];
+
+const shadowTokens: Array<{ name: string; note: string }> = [
+  { name: "--shadow-sm", note: "Klidový outline button" },
+  { name: "--shadow-md", note: "Filled button (default / destructive)" },
+  { name: "--shadow-lg", note: "Dropdown popup" },
+];
+
+const motionTokens: Array<{ name: string; note: string }> = [
+  { name: "--transition-base", note: "Sdílená kombinace background / border / color, 150ms" },
+  { name: "--transition-with-shadow", note: ".btn — base + box-shadow, 150ms" },
 ];
 
 const statusStates: Array<{ key: string; label: string }> = [
@@ -119,8 +142,12 @@ function IconChevronDown() {
 
 const toc: Array<[string, string]> = [
   ["colors", "Colors"],
+  ["radii", "Radii"],
+  ["shadows", "Shadows"],
   ["typography", "Typography"],
+  ["motion", "Motion"],
   ["buttons", "Buttons"],
+  ["inputs", "Inputs"],
   ["status", "Status"],
   ["forms", "Forms & messages"],
   ["command-menu", "Command menu"],
@@ -138,6 +165,11 @@ function DesignSystem() {
         <p>
           Vizuální přehled všech komponent terminálu. Zdroj stylů je{" "}
           <code>styles.css</code>. <a href="/">← Zpět do terminálu</a>
+        </p>
+        <p>
+          Tato stránka respektuje <code>prefers-color-scheme</code>. Pro
+          otestování dark verze přepni systémový motiv nebo Chrome devtools →
+          Rendering → Emulate CSS prefers-color-scheme.
         </p>
         <ul className="ds-toc">
           {toc.map(([id, label]) => (
@@ -175,22 +207,138 @@ function DesignSystem() {
 
       {/* ---------------------------------------------------------------- */}
       <Section
-        id="typography"
-        title="Typography"
-        hint="Textové primitivy: nadpis panelu, inline kód a klávesy."
+        id="radii"
+        title="Radii"
+        hint="Pětistupňová škála od interního detailu po pill."
       >
         <div className="ds-stage ds-row">
-          <div className="panel-title">Terminal</div>
-          <p style={{ margin: 0 }}>
-            Inline kód jako <code>wp cache flush</code> nebo{" "}
-            <code>?token=…</code> v běžném textu.
-          </p>
-          <div className="command-picker">
-            <span className="command-picker__trigger" style={{ cursor: "default" }}>
-              <span>Klávesa</span>
-              <kbd>Ctrl K</kbd>
-            </span>
-          </div>
+          {radiusTokens.map((token) => (
+            <div
+              key={token.name}
+              style={{
+                display: "grid",
+                gap: "0.4rem",
+                minWidth: "11rem",
+              }}
+            >
+              <div
+                aria-hidden
+                style={{
+                  background: "var(--accent-soft)",
+                  border: "1px solid var(--accent-border-soft)",
+                  borderRadius: `var(${token.name})`,
+                  height: "3.4rem",
+                }}
+              />
+              <div>
+                <div className="ds-swatch__name">{token.name}</div>
+                <div className="ds-swatch__value">
+                  {token.value} · {token.note}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      {/* ---------------------------------------------------------------- */}
+      <Section
+        id="shadows"
+        title="Shadows"
+        hint="Tří stupně elevace — od jemného outline buttonu po zvednutý dropdown."
+      >
+        <div className="ds-stage ds-row">
+          {shadowTokens.map((token) => (
+            <div
+              key={token.name}
+              style={{
+                display: "grid",
+                gap: "0.4rem",
+                minWidth: "11rem",
+              }}
+            >
+              <div
+                aria-hidden
+                style={{
+                  background: "var(--panel)",
+                  borderRadius: "var(--radius-md)",
+                  boxShadow: `var(${token.name})`,
+                  height: "3.4rem",
+                }}
+              />
+              <div>
+                <div className="ds-swatch__name">{token.name}</div>
+                <div className="ds-swatch__value">{token.note}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      {/* ---------------------------------------------------------------- */}
+      <Section
+        id="typography"
+        title="Typography"
+        hint="Font stacks (--font-sans / --font-mono), nadpis panelu, inline kód a klávesy."
+      >
+        <div className="ds-stage" style={{ display: "grid", gap: "1.1rem" }}>
+          <Block label="--font-sans">
+            <p
+              style={{
+                margin: 0,
+                fontFamily: "var(--font-sans)",
+                fontSize: "0.95rem",
+              }}
+            >
+              Sans-serif: rozhraní, popisky, tlačítka. The quick brown fox
+              jumps over the lazy dog. 0123456789.
+            </p>
+          </Block>
+          <Block label="--font-mono">
+            <p
+              style={{
+                margin: 0,
+                fontFamily: "var(--font-mono)",
+                fontSize: "0.95rem",
+              }}
+            >
+              ui-monospace: <code>panel-title</code>, <code>code</code>,{" "}
+              <code>.kbd</code>, footer. fn() =&gt; 42;
+            </p>
+          </Block>
+          <Block label="Panel title + inline code">
+            <div className="ds-row">
+              <div className="panel-title">Terminal</div>
+              <p style={{ margin: 0 }}>
+                Inline kód jako <code>wp cache flush</code> nebo{" "}
+                <code>?token=…</code> v běžném textu.
+              </p>
+            </div>
+          </Block>
+          <Block label="Keys (.kbd)">
+            <p style={{ margin: 0 }}>
+              <kbd className="kbd">Ctrl</kbd> + <kbd className="kbd">K</kbd>{" "}
+              otevře command palette,{" "}
+              <kbd className="kbd">Esc</kbd> ji zavře.
+            </p>
+          </Block>
+        </div>
+      </Section>
+
+      {/* ---------------------------------------------------------------- */}
+      <Section
+        id="motion"
+        title="Motion"
+        hint="Sdílené přechody — 150ms ease pro běžné stavové změny."
+      >
+        <div className="ds-stage">
+          <ul style={{ margin: 0, paddingLeft: "1.2rem", display: "grid", gap: "0.4rem" }}>
+            {motionTokens.map((token) => (
+              <li key={token.name}>
+                <code>{token.name}</code> — {token.note}
+              </li>
+            ))}
+          </ul>
         </div>
       </Section>
 
@@ -398,6 +546,31 @@ function DesignSystem() {
 
       {/* ---------------------------------------------------------------- */}
       <Section
+        id="inputs"
+        title="Inputs"
+        hint="Komponenta .input inspirovaná shadcn/ui — slim border, accent focus ring. Velikosti sm/default/lg."
+      >
+        <div className="ds-stage" style={{ display: "grid", gap: "0.9rem", maxWidth: "32rem" }}>
+          <Block label="Sizes">
+            <input className="input input--sm" placeholder="Small input" defaultValue="" />
+          </Block>
+          <Block label="Default">
+            <input className="input" placeholder="Default input" defaultValue="" />
+          </Block>
+          <Block label="Large">
+            <input className="input input--lg" placeholder="Large input" defaultValue="" />
+          </Block>
+          <Block label="Focused (autofokus pro ukázku prstence)">
+            <input className="input input--lg" placeholder="Focus state" autoFocus defaultValue="" />
+          </Block>
+          <Block label="Disabled">
+            <input className="input" placeholder="Disabled" disabled defaultValue="" />
+          </Block>
+        </div>
+      </Section>
+
+      {/* ---------------------------------------------------------------- */}
+      <Section
         id="status"
         title="Status indicators"
         hint="Stavová tečka mění barvu podle stavu spojení; connecting navíc pulzuje."
@@ -436,6 +609,7 @@ function DesignSystem() {
               type="password"
               placeholder="WEBTERM_TOKEN"
               autoComplete="off"
+              className="input input--lg"
             />
             <button type="submit" className="btn btn--default">
               Connect
@@ -474,7 +648,7 @@ function DesignSystem() {
               <div className="command-picker">
                 <button className="command-picker__trigger" type="button">
                   <span>Commands</span>
-                  <kbd>Ctrl K</kbd>
+                  <kbd className="kbd">Ctrl K</kbd>
                 </button>
               </div>
               <div className="panel-statusbar">
@@ -517,7 +691,7 @@ function DesignSystem() {
                   <strong>Šablony příkazů</strong>
                   <span>Fuzzy hledání • šipky pro výběr • Enter vloží příkaz</span>
                 </div>
-                <button className="command-palette__close" type="button">
+                <button className="command-palette__close kbd" type="button">
                   Esc
                 </button>
               </div>
@@ -539,7 +713,7 @@ function DesignSystem() {
                   >
                     <span>{name}</span>
                     <em>{count}</em>
-                    {index > 0 && <kbd>Ctrl {index}</kbd>}
+                    {index > 0 && <kbd className="kbd">Ctrl {index}</kbd>}
                   </button>
                 ))}
               </div>
