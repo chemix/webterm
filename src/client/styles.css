@@ -675,28 +675,9 @@ body {
   overflow: hidden;
 }
 
-.terminal-height-toggle {
-  white-space: nowrap;
-}
-
-.terminal-height-toggle[aria-pressed="true"] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
 .terminal {
   flex: 1;
   min-height: 0;
-}
-
-.panel-statusbar {
-  align-items: center;
-  display: flex;
-  flex: 0 0 auto;
-  gap: 0.75rem;
-  justify-content: flex-end;
-  min-width: max-content;
 }
 
 .status-actions {
@@ -788,12 +769,6 @@ code {
   .command-menu {
     align-items: stretch;
     flex-wrap: wrap;
-  }
-
-  .panel-statusbar {
-    justify-content: space-between;
-    min-width: 0;
-    width: 100%;
   }
 
   .command-picker {

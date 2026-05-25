@@ -269,6 +269,17 @@ export function TerminalPanel({
   const [commandQuery, setCommandQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<"All" | CommandCategory>("All");
   const [activeCommandIndex, setActiveCommandIndex] = useState(0);
+  const [showStatusLabel, setShowStatusLabel] = useState(true);
+
+  /* Stav "connected" je klidový — popisek po 10 s zmizí a zůstane jen dot.
+     Při každé změně statusu se text vrátí; auto-skrytí platí jen pro
+     "connected", všechny ostatní stavy popisek drží. */
+  useEffect(() => {
+    setShowStatusLabel(true);
+    if (status !== "connected") return;
+    const timer = setTimeout(() => setShowStatusLabel(false), 10_000);
+    return () => clearTimeout(timer);
+  }, [status]);
 
   const filteredCommands = useMemo(() => {
     return commandTemplates
@@ -573,6 +584,24 @@ export function TerminalPanel({
     >
       <nav className="command-menu" aria-label="Panel terminálu" ref={commandMenuRef}>
         <div className="panel-title">Terminal</div>
+        <div className="status" aria-label={statusLabel}>
+          <span className={`dot dot--${status}`} aria-hidden />
+          {showStatusLabel && <span aria-hidden>{statusLabel}</span>}
+          {errorMessage && (
+            <span className="status-error" title={errorMessage}>
+              {errorMessage}
+            </span>
+          )}
+          {status === "disconnected" && canReconnect && (
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              onClick={onReconnect}
+            >
+              Reconnect
+            </button>
+          )}
+        </div>
         <div className="command-menu__spacer" aria-hidden />
 
         <div className="command-picker">
@@ -687,47 +716,31 @@ export function TerminalPanel({
           )}
         </div>
 
-        <div className="panel-statusbar">
-          <div className="status">
-            <span className={`dot dot--${status}`} aria-hidden />
-            <span>{statusLabel}</span>
-            {errorMessage && (
-              <span className="status-error" title={errorMessage}>
-                {errorMessage}
-              </span>
-            )}
-          </div>
-          <div className="status-actions">
-            {canExpandTerminal && (
-              <button
-                className="btn btn--outline btn--sm terminal-height-toggle"
-                type="button"
-                aria-pressed={isTerminalExpanded}
-                title={
-                  isTerminalExpanded
-                    ? "Vrátit terminál na minimální výšku"
-                    : "Roztáhnout terminál na celou výšku stránky"
-                }
-                onClick={toggleTerminalHeight}
-              >
-                {isTerminalExpanded ? "Min height" : "Full height"}
-              </button>
-            )}
-            <details className="more-menu">
-              <summary aria-label="Více voleb" title="Více voleb">⋮</summary>
-              <div className="more-menu__popup" role="menu">
+        <div className="status-actions">
+          <details className="more-menu">
+            <summary aria-label="Více voleb" title="Více voleb">⋮</summary>
+            <div className="more-menu__popup" role="menu">
+              {canExpandTerminal && (
                 <button
                   type="button"
                   className="btn btn--ghost"
-                  onClick={onReconnect}
-                  disabled={!canReconnect}
+                  onClick={toggleTerminalHeight}
                   role="menuitem"
                 >
-                  Reconnect
+                  {isTerminalExpanded ? "Min height" : "Full height"}
                 </button>
-              </div>
-            </details>
-          </div>
+              )}
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={onReconnect}
+                disabled={!canReconnect}
+                role="menuitem"
+              >
+                Reconnect
+              </button>
+            </div>
+          </details>
         </div>
       </nav>
 
