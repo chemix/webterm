@@ -626,37 +626,39 @@ export function TerminalPanel({
               role="dialog"
               aria-label="Šablony příkazů pro správu webu"
             >
-              <div className="command-palette__header">
-                <div>
-                  <strong>Šablony příkazů</strong>
-                  <span>Fuzzy hledání • šipky pro výběr • Enter vloží příkaz</span>
-                </div>
-                <button
-                  className="command-palette__close kbd"
-                  type="button"
-                  aria-label="Zavřít command panel"
-                  onClick={() => {
-                    setIsCommandPickerOpen(false);
-                    term.focus();
-                  }}
-                >
-                  Esc
-                </button>
-              </div>
-
-              <label className="command-search">
-                <span>Hledat příkaz</span>
+              <div className="command-search">
                 <input
                   ref={searchInputRef}
                   value={commandQuery}
                   placeholder="cache, docker logs, mysql slow..."
                   onChange={(event) => setCommandQuery(event.target.value)}
                   onKeyDown={handleSearchKeyDown}
+                  aria-label="Hledat příkaz"
                   aria-controls="command-results"
                   aria-activedescendant={filteredCommands[activeCommandIndex] ? `command-${activeCommandIndex}` : undefined}
                   className="input input--lg"
                 />
-              </label>
+                <button
+                  className="command-palette__close"
+                  type="button"
+                  aria-label="Zavřít command panel"
+                  title="Zavřít (Esc)"
+                  onClick={() => {
+                    setIsCommandPickerOpen(false);
+                    term.focus();
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden focusable="false">
+                    <path
+                      d="M4 4 L12 12 M12 4 L4 12"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      fill="none"
+                    />
+                  </svg>
+                </button>
+              </div>
 
               <div className="command-categories" aria-label="Kategorie příkazů">
                 {commandCategories.map((category, index) => (
@@ -665,10 +667,10 @@ export function TerminalPanel({
                     key={category}
                     type="button"
                     onClick={() => setSelectedCategory(category)}
+                    title={index > 0 ? `${category} (Ctrl+${index})` : category}
                   >
                     <span>{category}</span>
                     <em>{categoryCounts.get(category) ?? 0}</em>
-                    {index > 0 && <kbd className="kbd">Ctrl {index}</kbd>}
                   </button>
                 ))}
               </div>
@@ -697,17 +699,10 @@ export function TerminalPanel({
                   >
                     <span className="command-option__topline">
                       <span className="command-option__label">{template.label}</span>
-                      <span className="command-option__category">{template.category}</span>
-                      <span className="command-option__insert">Vložit</span>
+                      <span className="command-option__description">{template.description}</span>
                     </span>
-                    <span className="command-option__description">{template.description}</span>
                     <span className="command-option__meta">
                       <code>{template.example}</code>
-                      <span className="command-tags">
-                        {template.tags.map((tag) => (
-                          <span key={tag}>{tag}</span>
-                        ))}
-                      </span>
                     </span>
                   </button>
                 ))}
