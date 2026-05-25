@@ -1,0 +1,27 @@
+{
+  "name": "webterm",
+  "module": "src/server.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "bun --watch src/server.ts",
+    "start": "bun src/server.ts",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@wterm/core": "^0.3.0",
+    "@wterm/dom": "^0.3.0",
+    "@wterm/react": "^0.3.0",
+    "bun-pty": "^0.4.8",
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6"
+  }
+}
