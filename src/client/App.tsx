@@ -117,6 +117,7 @@ export function App() {
             <TerminalPanel
               key={reconnectKey}
               wsUrl={wsUrl}
+              token={token}
               onStatus={handleStatus}
               onReady={handleReady}
               status={status}

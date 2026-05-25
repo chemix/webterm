@@ -2,6 +2,7 @@ import index from "./client/index.html";
 import { isAuthorized } from "./auth";
 import { createPtySession, type PtySession } from "./pty-session";
 import { encodeServerMessage, parseClientMessage } from "./protocol";
+import { TemplatesStore, type TemplateInput } from "./templates-store";
 
 const host = Bun.env.WEBTERM_HOST ?? "127.0.0.1";
 const port = Number(Bun.env.WEBTERM_PORT ?? "3030");
@@ -9,6 +10,101 @@ const idleTimeoutMs =
   Number(Bun.env.WEBTERM_IDLE_TIMEOUT_SECONDS ?? "900") * 1000;
 const maxSessionMs =
   Number(Bun.env.WEBTERM_MAX_SESSION_SECONDS ?? "3600") * 1000;
+const dbPath = Bun.env.WEBTERM_DB_PATH ?? "./webterm.sqlite";
+
+const templatesStore = new TemplatesStore(dbPath);
+const seeded = templatesStore.seedIfEmpty();
+if (seeded > 0) {
+  console.log(`[db] seeded ${seeded} templates into ${dbPath}`);
+}
+
+function jsonResponse(data: unknown, init: ResponseInit = {}): Response {
+  return new Response(JSON.stringify(data), {
+    ...init,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      ...(init.headers ?? {}),
+    },
+  });
+}
+
+function parseTemplateInput(body: unknown): TemplateInput | null {
+  if (!body || typeof body !== "object") return null;
+  const b = body as Record<string, unknown>;
+  if (typeof b.label !== "string" || !b.label.trim()) return null;
+  if (typeof b.command !== "string" || !b.command.trim()) return null;
+  const tags = Array.isArray(b.tags)
+    ? b.tags.filter((t): t is string => typeof t === "string")
+    : [];
+  return {
+    label: b.label.trim(),
+    command: b.command,
+    description: typeof b.description === "string" ? b.description : "",
+    example: typeof b.example === "string" ? b.example : "",
+    category: typeof b.category === "string" ? b.category : "",
+    tags,
+    shortcut:
+      typeof b.shortcut === "string" && b.shortcut.trim()
+        ? b.shortcut.trim()
+        : null,
+  };
+}
+
+async function handleTemplatesApi(
+  req: Request,
+  url: URL,
+): Promise<Response | null> {
+  const pathname = url.pathname;
+  if (!pathname.startsWith("/api/templates")) return null;
+
+  if (!isAuthorized(url, Bun.env.WEBTERM_TOKEN)) {
+    return jsonResponse({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const collectionPath = pathname === "/api/templates";
+  const itemMatch = pathname.match(/^\/api\/templates\/(\d+)$/);
+
+  if (collectionPath && req.method === "GET") {
+    const includeDeleted = url.searchParams.get("include_deleted") === "1";
+    return jsonResponse({ templates: templatesStore.list({ includeDeleted }) });
+  }
+
+  if (collectionPath && req.method === "POST") {
+    const body = await req.json().catch(() => null);
+    const input = parseTemplateInput(body);
+    if (!input) return jsonResponse({ error: "Invalid body" }, { status: 400 });
+    const created = templatesStore.create(input);
+    return jsonResponse({ template: created }, { status: 201 });
+  }
+
+  if (itemMatch) {
+    const id = Number(itemMatch[1]);
+
+    if (req.method === "PATCH" || req.method === "PUT") {
+      const body = await req.json().catch(() => null);
+      const input = parseTemplateInput(body);
+      if (!input)
+        return jsonResponse({ error: "Invalid body" }, { status: 400 });
+      const updated = templatesStore.update(id, input);
+      if (!updated) return jsonResponse({ error: "Not found" }, { status: 404 });
+      return jsonResponse({ template: updated });
+    }
+
+    if (req.method === "DELETE") {
+      const deleted = templatesStore.softDelete(id);
+      if (!deleted) return jsonResponse({ error: "Not found" }, { status: 404 });
+      return jsonResponse({ template: deleted });
+    }
+
+    if (req.method === "POST" && url.searchParams.get("restore") === "1") {
+      const restored = templatesStore.restore(id);
+      if (!restored) return jsonResponse({ error: "Not found" }, { status: 404 });
+      return jsonResponse({ template: restored });
+    }
+  }
+
+  return jsonResponse({ error: "Method not allowed" }, { status: 405 });
+}
 
 type WsData = {
   pty: PtySession | null;
@@ -41,8 +137,11 @@ const server = Bun.serve<WsData>({
         headers: { "content-type": "application/wasm" },
       }),
   },
-  fetch(req, server) {
+  async fetch(req, server) {
     const url = new URL(req.url);
+
+    const apiResponse = await handleTemplatesApi(req, url);
+    if (apiResponse) return apiResponse;
 
     if (url.pathname === "/pty") {
       if (!isAuthorized(url, Bun.env.WEBTERM_TOKEN)) {
