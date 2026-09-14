@@ -1,5 +1,5 @@
 import index from "./client/index.html";
-import { isAuthorized } from "./auth";
+import { isAllowedOrigin, isAuthorized, isAuthorizedRequest } from "./auth";
 import { createPtySession, type PtySession } from "./pty-session";
 import { encodeServerMessage, parseClientMessage } from "./protocol";
 import { TemplatesStore, type TemplateInput } from "./templates-store";
@@ -11,6 +11,23 @@ const idleTimeoutMs =
 const maxSessionMs =
   Number(Bun.env.WEBTERM_MAX_SESSION_SECONDS ?? "3600") * 1000;
 const dbPath = Bun.env.WEBTERM_DB_PATH ?? "./webterm.sqlite";
+
+/* Origin allowlist pro /pty upgrade. Mimo produkci přidáváme loopback na
+   aktuálním portu, ať jde dev instance otevřít z prohlížeče bez konfigurace. */
+const allowedOrigins = (() => {
+  const configured = (
+    Bun.env.WEBTERM_ALLOWED_ORIGINS ?? "https://webterm.example.com"
+  )
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
+  if (Bun.env.NODE_ENV !== "production") {
+    configured.push(`http://127.0.0.1:${port}`, `http://localhost:${port}`);
+  }
+
+  return configured;
+})();
 
 const templatesStore = new TemplatesStore(dbPath);
 const seeded = templatesStore.seedIfEmpty();
@@ -57,7 +74,7 @@ async function handleTemplatesApi(
   const pathname = url.pathname;
   if (!pathname.startsWith("/api/templates")) return null;
 
-  if (!isAuthorized(url, Bun.env.WEBTERM_TOKEN)) {
+  if (!isAuthorizedRequest(req, Bun.env.WEBTERM_TOKEN)) {
     return jsonResponse({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -144,6 +161,10 @@ const server = Bun.serve<WsData>({
     if (apiResponse) return apiResponse;
 
     if (url.pathname === "/pty") {
+      if (!isAllowedOrigin(req.headers.get("origin"), allowedOrigins)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+
       if (!isAuthorized(url, Bun.env.WEBTERM_TOKEN)) {
         return new Response("Unauthorized", { status: 401 });
       }

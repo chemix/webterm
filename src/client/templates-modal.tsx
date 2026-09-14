@@ -56,11 +56,8 @@ function formToInput(form: FormState): TemplateInput {
   };
 }
 
-function tokenizedUrl(path: string, token: string, extras?: Record<string, string>) {
-  const url = new URL(path, window.location.origin);
-  url.searchParams.set("token", token);
-  if (extras) for (const [k, v] of Object.entries(extras)) url.searchParams.set(k, v);
-  return url.toString();
+function authHeaders(token: string): HeadersInit {
+  return { Authorization: `Bearer ${token}` };
 }
 
 export function TemplatesModal({ token, templates: liveTemplates, knownCategories, onClose, onChanged }: Props) {
@@ -75,7 +72,7 @@ export function TemplatesModal({ token, templates: liveTemplates, knownCategorie
 
   const refreshList = useCallback(async () => {
     try {
-      const res = await fetch(tokenizedUrl("/api/templates", token));
+      const res = await fetch("/api/templates", { headers: authHeaders(token) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = (await res.json()) as { templates: Template[] };
       setAllTemplates(body.templates);
@@ -145,12 +142,10 @@ export function TemplatesModal({ token, templates: liveTemplates, knownCategorie
     setError(null);
     try {
       const isNew = selectedId === "new" || selectedId === null;
-      const url = isNew
-        ? tokenizedUrl("/api/templates", token)
-        : tokenizedUrl(`/api/templates/${selectedId}`, token);
+      const url = isNew ? "/api/templates" : `/api/templates/${selectedId}`;
       const res = await fetch(url, {
         method: isNew ? "POST" : "PATCH",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...authHeaders(token) },
         body: JSON.stringify(input),
       });
       if (!res.ok) {
@@ -177,8 +172,9 @@ export function TemplatesModal({ token, templates: liveTemplates, knownCategorie
     setIsSaving(true);
     setError(null);
     try {
-      const res = await fetch(tokenizedUrl(`/api/templates/${selectedId}`, token), {
+      const res = await fetch(`/api/templates/${selectedId}`, {
         method: "DELETE",
+        headers: authHeaders(token),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       await refreshList();

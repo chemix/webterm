@@ -103,9 +103,9 @@ export function TerminalPanel({
   const refreshTemplates = useCallback(async () => {
     if (!token) return;
     try {
-      const url = new URL("/api/templates", window.location.origin);
-      url.searchParams.set("token", token);
-      const res = await fetch(url.toString());
+      const res = await fetch("/api/templates", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = (await res.json()) as { templates: Template[] };
       setTemplates(body.templates);
