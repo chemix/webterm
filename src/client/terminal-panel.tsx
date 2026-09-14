@@ -5,6 +5,7 @@ import type { Template } from "../template-types";
 import { TemplatesModal } from "./templates-modal";
 
 type ClientMessage =
+  | { type: "auth"; token: string }
   | { type: "input"; data: string }
   | { type: "resize"; cols: number; rows: number }
   | { type: "ping" };
@@ -14,6 +15,7 @@ type ServerMessage =
   | { type: "ready"; cols: number; rows: number; cwd: string }
   | { type: "error"; message: string }
   | { type: "exit"; code: number | null; signal: string | null }
+  | { type: "unauthorized" }
   | { type: "pong" };
 
 function fuzzyScore(template: Template, query: string): number {
@@ -68,6 +70,9 @@ export function TerminalPanel({
 }: TerminalPanelProps) {
   const term = useTerminal();
   const wsRef = useRef<WebSocket | null>(null);
+  /* Dokud neodešel frame `auth`, nesmí na socket nic jiného — server
+     jakýkoli jiný frame před autorizací zavře s 4401. */
+  const authSentRef = useRef(false);
   const terminalPanelRef = useRef<HTMLDivElement | null>(null);
   const commandMenuRef = useRef<HTMLElement | null>(null);
   const terminalCardRef = useRef<HTMLDivElement | null>(null);
@@ -163,10 +168,10 @@ export function TerminalPanel({
     return counts;
   }, [categories, templates]);
 
-  // Send helper that no-ops when not OPEN.
+  // Send helper that no-ops when not OPEN or before the auth frame went out.
   const send = (msg: ClientMessage) => {
     const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (ws && ws.readyState === WebSocket.OPEN && authSentRef.current) {
       ws.send(JSON.stringify(msg));
     }
   };
@@ -175,14 +180,18 @@ export function TerminalPanel({
     onStatus("connecting");
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
+    authSentRef.current = false;
     let opened = false;
     let disposed = false;
+    let rejected = false;
 
     ws.onopen = () => {
       if (disposed) return;
       opened = true;
-      setIsSocketOpen(true);
-      onStatus("connected");
+      /* Autorizační frame jde vždy první; "connected" hlásíme až na `ready`,
+         což je potvrzení, že server token přijal a spustil PTY. */
+      ws.send(JSON.stringify({ type: "auth", token } satisfies ClientMessage));
+      authSentRef.current = true;
     };
 
     ws.onmessage = (event) => {
@@ -198,6 +207,8 @@ export function TerminalPanel({
           term.write(msg.data);
           break;
         case "ready":
+          setIsSocketOpen(true);
+          onStatus("connected");
           onReady({ cols: msg.cols, rows: msg.rows, cwd: msg.cwd });
           colsRef.current = msg.cols;
           rowsRef.current = msg.rows;
@@ -213,28 +224,37 @@ export function TerminalPanel({
             `Shell exited (code=${msg.code ?? "?"}${msg.signal ? `, signal=${msg.signal}` : ""})`,
           );
           break;
+        case "unauthorized":
+          rejected = true;
+          setIsSocketOpen(false);
+          onStatus("unauthorized", "Server token odmítl");
+          break;
         case "pong":
           break;
       }
     };
 
     ws.onerror = () => {
-      if (disposed) return;
+      if (disposed || rejected) return;
       setIsSocketOpen(false);
-      if (!opened) onStatus("unauthorized", "Could not connect (token?)");
-      else onStatus("error", "WebSocket error");
+      if (!opened) onStatus("unauthorized", "Nepodařilo se připojit");
+      else onStatus("error", "Chyba WebSocketu");
     };
 
     ws.onclose = (event) => {
       if (disposed) return;
       setIsSocketOpen(false);
-      if (!opened) {
-        // Browsers close with 1006 on 401 since the upgrade was rejected.
-        onStatus("unauthorized", "Connection rejected — check token");
+      /* 4401 = server odmítl token (nebo auth frame vůbec nepřišel).
+         Fallback na "nikdy se neotevřel" drží i případ, kdy upgrade skončí
+         HTTP chybou (403 na Origin) a prohlížeč hlásí jen 1006. */
+      if (event.code === 4401 || rejected) {
+        onStatus("unauthorized", "Neautorizováno — zkontroluj token");
+      } else if (!opened) {
+        onStatus("unauthorized", "Spojení odmítnuto — zkontroluj token");
       } else {
         onStatus(
           "disconnected",
-          event.reason || `Connection closed (code=${event.code})`,
+          event.reason || `Spojení ukončeno (kód ${event.code})`,
         );
       }
     };
@@ -253,7 +273,7 @@ export function TerminalPanel({
       }
       if (wsRef.current === ws) wsRef.current = null;
     };
-  }, [wsUrl, onStatus, onReady]);
+  }, [wsUrl, token, onStatus, onReady]);
 
   const handleData = (data: string) => {
     send({ type: "input", data });

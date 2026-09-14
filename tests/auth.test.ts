@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { isAllowedOrigin, isAuthorized, isAuthorizedRequest } from "../src/auth";
+import {
+  isAllowedOrigin,
+  isAuthorized,
+  isAuthorizedRequest,
+  isValidToken,
+} from "../src/auth";
 
 test("rejects missing token", () => {
   expect(isAuthorized(new URL("http://localhost/pty"), "secret")).toBe(false);
@@ -89,4 +94,25 @@ test("isAllowedOrigin is case-sensitive", () => {
 
 test("isAllowedOrigin rejects everything on an empty allowlist", () => {
   expect(isAllowedOrigin("https://webterm.example.com", [])).toBe(false);
+});
+
+test("isValidToken accepts an exact match", () => {
+  expect(isValidToken("secret", "secret")).toBe(true);
+});
+
+test("isValidToken rejects mismatch, empty and missing tokens", () => {
+  expect(isValidToken("wrong", "secret")).toBe(false);
+  expect(isValidToken("", "secret")).toBe(false);
+  expect(isValidToken(null, "secret")).toBe(false);
+  expect(isValidToken(undefined, "secret")).toBe(false);
+});
+
+test("isValidToken rejects the placeholder on both sides", () => {
+  expect(isValidToken("change-me", "change-me")).toBe(false);
+  expect(isValidToken("change-me", "secret")).toBe(false);
+});
+
+test("isValidToken rejects an unset expected token", () => {
+  expect(isValidToken("secret", undefined)).toBe(false);
+  expect(isValidToken("secret", "")).toBe(false);
 });

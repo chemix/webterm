@@ -1,6 +1,17 @@
+/* Jediné místo, kde se rozhoduje o platnosti tokenu. Placeholder "change-me"
+   je vždycky neplatný — i když je WEBTERM_TOKEN nastavený právě na něj —
+   a nenastavený / prázdný očekávaný token odmítá všechno. */
+export function isValidToken(
+  presented: string | null | undefined,
+  expected: string | undefined,
+): boolean {
+  if (!expected || expected === "change-me") return false;
+  if (!presented || presented === "change-me") return false;
+  return presented === expected;
+}
+
 export function isAuthorized(url: URL, expectedToken: string | undefined): boolean {
-  if (!expectedToken || expectedToken === "change-me") return false;
-  return url.searchParams.get("token") === expectedToken;
+  return isValidToken(url.searchParams.get("token"), expectedToken);
 }
 
 /* Token z hlavičky `Authorization: Bearer <token>`. Schéma je case-insensitive,
@@ -9,8 +20,6 @@ export function isAuthorizedRequest(
   req: Request,
   expected: string | undefined,
 ): boolean {
-  if (!expected || expected === "change-me") return false;
-
   const header = req.headers.get("authorization");
   if (!header) return false;
 
@@ -20,10 +29,9 @@ export function isAuthorizedRequest(
   const scheme = header.slice(0, spaceAt);
   const token = header.slice(spaceAt + 1);
   if (scheme.toLowerCase() !== "bearer") return false;
-  if (!token || token.startsWith(" ")) return false;
-  if (token === "change-me") return false;
+  if (token.startsWith(" ")) return false;
 
-  return token === expected;
+  return isValidToken(token, expected);
 }
 
 /* Origin porovnáváme přesně (case-sensitive), jen s tolerancí jednoho

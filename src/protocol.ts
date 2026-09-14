@@ -1,4 +1,5 @@
 export type ClientMessage =
+  | { type: "auth"; token: string }
   | { type: "input"; data: string }
   | { type: "resize"; cols: number; rows: number }
   | { type: "ping" };
@@ -8,6 +9,7 @@ export type ServerMessage =
   | { type: "ready"; cols: number; rows: number; cwd: string }
   | { type: "error"; message: string }
   | { type: "exit"; code: number | null; signal: string | null }
+  | { type: "unauthorized" }
   | { type: "pong" };
 
 export function parseClientMessage(raw: string): ClientMessage | null {
@@ -21,6 +23,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (!value || typeof value !== "object") return null;
   const v = value as Record<string, unknown>;
 
+  if (v.type === "auth" && typeof v.token === "string" && v.token.length > 0) {
+    return { type: "auth", token: v.token };
+  }
   if (v.type === "input" && typeof v.data === "string") {
     return { type: "input", data: v.data };
   }

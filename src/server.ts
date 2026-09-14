@@ -1,5 +1,5 @@
 import index from "./client/index.html";
-import { isAllowedOrigin, isAuthorized, isAuthorizedRequest } from "./auth";
+import { isAllowedOrigin, isAuthorizedRequest, isValidToken } from "./auth";
 import { createPtySession, type PtySession } from "./pty-session";
 import { encodeServerMessage, parseClientMessage } from "./protocol";
 import { TemplatesStore, type TemplateInput } from "./templates-store";
@@ -11,6 +11,8 @@ const idleTimeoutMs =
 const maxSessionMs =
   Number(Bun.env.WEBTERM_MAX_SESSION_SECONDS ?? "3600") * 1000;
 const dbPath = Bun.env.WEBTERM_DB_PATH ?? "./webterm.sqlite";
+/* Kolik času má klient na první frame `auth` po otevření WebSocketu. */
+const authGraceMs = 5000;
 
 /* Origin allowlist pro /pty upgrade. Mimo produkci přidáváme loopback na
    aktuálním portu, ať jde dev instance otevřít z prohlížeče bez konfigurace. */
@@ -33,6 +35,31 @@ const templatesStore = new TemplatesStore(dbPath);
 const seeded = templatesStore.seedIfEmpty();
 if (seeded > 0) {
   console.log(`[db] seeded ${seeded} templates into ${dbPath}`);
+}
+
+/* IP klienta: nginx posílá X-Forwarded-For (první položka je původní klient),
+   jinak X-Real-IP, jinak socket. */
+function clientIp(req: Request, server: Bun.Server<WsData>): string {
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const real = req.headers.get("x-real-ip")?.trim();
+  if (real) return real;
+  return server.requestIP(req)?.address ?? "unknown";
+}
+
+/* Jediné místo, kde se loguje odmítnutá autorizace. Token ani hlavičku
+   Authorization sem nikdy nepředáváme — do logu patří jen důvod, IP a cesta. */
+type AuthRejectionReason = "origin" | "token" | "timeout" | "frame-before-auth";
+
+function logAuthRejection(
+  reason: AuthRejectionReason,
+  ip: string,
+  path: string,
+): void {
+  console.warn(`[auth] rejected reason=${reason} from=${ip} path=${path}`);
 }
 
 function jsonResponse(data: unknown, init: ResponseInit = {}): Response {
@@ -70,11 +97,13 @@ function parseTemplateInput(body: unknown): TemplateInput | null {
 async function handleTemplatesApi(
   req: Request,
   url: URL,
+  server: Bun.Server<WsData>,
 ): Promise<Response | null> {
   const pathname = url.pathname;
   if (!pathname.startsWith("/api/templates")) return null;
 
   if (!isAuthorizedRequest(req, Bun.env.WEBTERM_TOKEN)) {
+    logAuthRejection("token", clientIp(req, server), pathname);
     return jsonResponse({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -127,7 +156,10 @@ type WsData = {
   pty: PtySession | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
   maxTimer: ReturnType<typeof setTimeout> | null;
+  authTimer: ReturnType<typeof setTimeout> | null;
+  authed: boolean;
   remote: string;
+  path: string;
 };
 
 function clearTimers(data: WsData) {
@@ -139,6 +171,79 @@ function clearTimers(data: WsData) {
     clearTimeout(data.maxTimer);
     data.maxTimer = null;
   }
+  if (data.authTimer) {
+    clearTimeout(data.authTimer);
+    data.authTimer = null;
+  }
+}
+
+/* Odmítnutí WS spojení: klientovi pošleme `unauthorized` a zavřeme 4401. */
+function rejectSocket(
+  ws: Bun.ServerWebSocket<WsData>,
+  reason: AuthRejectionReason,
+): void {
+  logAuthRejection(reason, ws.data.remote, ws.data.path);
+  try {
+    ws.send(encodeServerMessage({ type: "unauthorized" }));
+  } catch {
+    // socket už může být zavřený
+  }
+  ws.close(4401, "unauthorized");
+}
+
+/* Spuštění PTY relace. Volá se až po úspěšné autorizaci prvním framem. */
+function startSession(ws: Bun.ServerWebSocket<WsData>): void {
+  const cwd = Bun.env.WEBTERM_CWD ?? process.cwd();
+  const shell = Bun.env.WEBTERM_SHELL ?? "/bin/bash";
+  const cols = 100;
+  const rows = 30;
+
+  console.log(`[pty] open from=${ws.data.remote} shell=${shell} cwd=${cwd}`);
+
+  const resetIdle = () => {
+    if (ws.data.idleTimer) clearTimeout(ws.data.idleTimer);
+    ws.data.idleTimer = setTimeout(() => {
+      console.log("[pty] idle timeout reached, closing session");
+      ws.send(encodeServerMessage({ type: "error", message: "Idle timeout" }));
+      ws.close(4000, "idle timeout");
+    }, idleTimeoutMs);
+  };
+
+  ws.data.pty = createPtySession({
+    shell,
+    cwd,
+    cols,
+    rows,
+    onData: (data) => ws.send(encodeServerMessage({ type: "output", data })),
+    onExit: ({ exitCode, signal }) => {
+      ws.send(
+        encodeServerMessage({
+          type: "exit",
+          code: exitCode ?? null,
+          signal: signal != null ? String(signal) : null,
+        }),
+      );
+      try {
+        ws.close(1000, "pty exited");
+      } catch {
+        // ws may already be closed
+      }
+    },
+  });
+
+  ws.data.maxTimer = setTimeout(() => {
+    console.log("[pty] max session reached, closing");
+    ws.send(
+      encodeServerMessage({
+        type: "error",
+        message: "Maximum session length reached",
+      }),
+    );
+    ws.close(4001, "max session");
+  }, maxSessionMs);
+
+  resetIdle();
+  ws.send(encodeServerMessage({ type: "ready", cols, rows, cwd }));
 }
 
 const wasmFile = Bun.file("node_modules/@wterm/core/wasm/wterm.wasm");
@@ -157,24 +262,28 @@ const server = Bun.serve<WsData>({
   async fetch(req, server) {
     const url = new URL(req.url);
 
-    const apiResponse = await handleTemplatesApi(req, url);
+    const apiResponse = await handleTemplatesApi(req, url, server);
     if (apiResponse) return apiResponse;
 
     if (url.pathname === "/pty") {
+      const ip = clientIp(req, server);
+
       if (!isAllowedOrigin(req.headers.get("origin"), allowedOrigins)) {
+        logAuthRejection("origin", ip, url.pathname);
         return new Response("Forbidden", { status: 403 });
       }
 
-      if (!isAuthorized(url, Bun.env.WEBTERM_TOKEN)) {
-        return new Response("Unauthorized", { status: 401 });
-      }
-
+      /* Token se tady nekontroluje — autorizuje až první frame `auth`
+         na otevřeném socketu (viz websocket.open / websocket.message). */
       const upgraded = server.upgrade(req, {
         data: {
           pty: null,
           idleTimer: null,
           maxTimer: null,
-          remote: req.headers.get("x-forwarded-for") ?? "local",
+          authTimer: null,
+          authed: false,
+          remote: ip,
+          path: url.pathname,
         } satisfies WsData,
       });
       return upgraded
@@ -186,69 +295,44 @@ const server = Bun.serve<WsData>({
   },
   websocket: {
     open(ws) {
-      const cwd = Bun.env.WEBTERM_CWD ?? process.cwd();
-      const shell = Bun.env.WEBTERM_SHELL ?? "/bin/bash";
-      const cols = 100;
-      const rows = 30;
-
-      console.log(`[pty] open from=${ws.data.remote} shell=${shell} cwd=${cwd}`);
-
-      const resetIdle = () => {
-        if (ws.data.idleTimer) clearTimeout(ws.data.idleTimer);
-        ws.data.idleTimer = setTimeout(() => {
-          console.log("[pty] idle timeout reached, closing session");
-          ws.send(
-            encodeServerMessage({ type: "error", message: "Idle timeout" }),
-          );
-          ws.close(4000, "idle timeout");
-        }, idleTimeoutMs);
-      };
-
-      ws.data.pty = createPtySession({
-        shell,
-        cwd,
-        cols,
-        rows,
-        onData: (data) =>
-          ws.send(encodeServerMessage({ type: "output", data })),
-        onExit: ({ exitCode, signal }) => {
-          ws.send(
-            encodeServerMessage({
-              type: "exit",
-              code: exitCode ?? null,
-              signal: signal != null ? String(signal) : null,
-            }),
-          );
-          try {
-            ws.close(1000, "pty exited");
-          } catch {
-            // ws may already be closed
-          }
-        },
-      });
-
-      ws.data.maxTimer = setTimeout(() => {
-        console.log("[pty] max session reached, closing");
-        ws.send(
-          encodeServerMessage({
-            type: "error",
-            message: "Maximum session length reached",
-          }),
-        );
-        ws.close(4001, "max session");
-      }, maxSessionMs);
-
-      resetIdle();
-      ws.send(encodeServerMessage({ type: "ready", cols, rows, cwd }));
+      /* PTY se nespouští dřív, než dorazí platný frame `auth`. Do té doby
+         běží jen krátký authTimer — nepřihlášený socket nesmí držet shell. */
+      ws.data.authTimer = setTimeout(() => {
+        ws.data.authTimer = null;
+        rejectSocket(ws, "timeout");
+      }, authGraceMs);
     },
     message(ws, raw) {
-      const message = parseClientMessage(typeof raw === "string" ? raw : raw.toString());
+      const text = typeof raw === "string" ? raw : raw.toString();
+      const message = parseClientMessage(text);
+
+      if (!ws.data.authed) {
+        if (!message || message.type !== "auth") {
+          rejectSocket(ws, "frame-before-auth");
+          return;
+        }
+        if (!isValidToken(message.token, Bun.env.WEBTERM_TOKEN)) {
+          rejectSocket(ws, "token");
+          return;
+        }
+        if (ws.data.authTimer) {
+          clearTimeout(ws.data.authTimer);
+          ws.data.authTimer = null;
+        }
+        ws.data.authed = true;
+        startSession(ws);
+        return;
+      }
+
       if (!message) {
         ws.send(
           encodeServerMessage({ type: "error", message: "Invalid message" }),
         );
         return;
       }
+
+      // Opakovaný `auth` na už autorizovaném socketu ignorujeme.
+      if (message.type === "auth") return;
 
       if (message.type === "ping") {
         ws.send(encodeServerMessage({ type: "pong" }));
@@ -277,7 +361,7 @@ const server = Bun.serve<WsData>({
       ws.data.pty?.kill();
       ws.data.pty = null;
     },
-  },
+  }
 });
 
 console.log(`WebTerm listening on http://${server.hostname}:${server.port}`);
