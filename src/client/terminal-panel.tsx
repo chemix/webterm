@@ -18,6 +18,16 @@ type ServerMessage =
   | { type: "unauthorized" }
   | { type: "pong" };
 
+/* Serverové hlášky chodí anglicky (jsou i v logu), UI je česky. */
+const SERVER_ERROR_CS: Record<string, string> = {
+  "Too many sessions": "Příliš mnoho otevřených relací",
+  "Output buffer overflow": "Výstup terminálu přetekl, relace ukončena",
+  "Shell failed to start": "Shell se nepodařilo spustit",
+  "Idle timeout": "Relace ukončena kvůli nečinnosti",
+  "Maximum session length reached": "Dosažena maximální délka relace",
+  "Invalid message": "Neplatná zpráva",
+};
+
 function fuzzyScore(template: Template, query: string): number {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return 1;
@@ -216,7 +226,7 @@ export function TerminalPanel({
           term.focus();
           break;
         case "error":
-          onStatus("error", msg.message);
+          onStatus("error", SERVER_ERROR_CS[msg.message] ?? msg.message);
           break;
         case "exit":
           onStatus(
@@ -237,8 +247,11 @@ export function TerminalPanel({
     ws.onerror = () => {
       if (disposed || rejected) return;
       setIsSocketOpen(false);
-      if (!opened) onStatus("unauthorized", "Nepodařilo se připojit");
-      else onStatus("error", "Chyba WebSocketu");
+      /* Na socket, který se nikdy neotevřel, hned navazuje onclose — a ten
+         teprve umí rozlišit plný server od odmítnutého tokenu. Kdybychom
+         tady rovnou hlásili "unauthorized", App přepne na obrazovku s
+         tokenem, panel se odmountuje a odpověď /healthz už nikdo nepřečte. */
+      if (opened) onStatus("error", "Chyba WebSocketu");
     };
 
     ws.onclose = (event) => {
@@ -249,8 +262,33 @@ export function TerminalPanel({
          HTTP chybou (403 na Origin) a prohlížeč hlásí jen 1006. */
       if (event.code === 4401 || rejected) {
         onStatus("unauthorized", "Neautorizováno — zkontroluj token");
+      } else if (event.code === 4003) {
+        onStatus("error", SERVER_ERROR_CS["Too many sessions"]!);
+      } else if (event.code === 4002) {
+        onStatus("error", SERVER_ERROR_CS["Output buffer overflow"]!);
       } else if (!opened) {
-        onStatus("unauthorized", "Spojení odmítnuto — zkontroluj token");
+        /* HTTP odpověď na neúspěšný upgrade prohlížeč neukáže — socket se
+           jen „nikdy neotevřel" (1006). Doptáme se tedy /healthz: je
+           same-origin, bez tokenu a hlavně bez hlavičky Origin (tu
+           prohlížeč na same-origin GET neposílá, takže dotaz na /pty by
+           spolehlivě spadl na 403 a jen zaplevelil auth log). */
+        void fetch("/healthz")
+          .then((res) => (res.ok ? res.json() : null))
+          .then(
+            (health: { sessions?: number; maxSessions?: number } | null) =>
+              typeof health?.sessions === "number" &&
+              typeof health.maxSessions === "number" &&
+              health.sessions >= health.maxSessions,
+          )
+          .catch(() => false)
+          .then((tooManySessions) => {
+            if (disposed) return;
+            if (tooManySessions) {
+              onStatus("error", SERVER_ERROR_CS["Too many sessions"]!);
+            } else {
+              onStatus("unauthorized", "Spojení odmítnuto — zkontroluj token");
+            }
+          });
       } else {
         onStatus(
           "disconnected",

@@ -13,6 +13,28 @@ const maxSessionMs =
 const dbPath = Bun.env.WEBTERM_DB_PATH ?? "./webterm.sqlite";
 /* Kolik času má klient na první frame `auth` po otevření WebSocketu. */
 const authGraceMs = 5000;
+/* Nečitelná hodnota nesmí znamenat "bez limitu" — padáme na výchozích 5.
+   Pořádný readIntEnv s hláškou při startu přijde v 3.5. */
+const maxSessions = (() => {
+  const parsed = Number(Bun.env.WEBTERM_MAX_SESSIONS ?? "5");
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    if (Bun.env.WEBTERM_MAX_SESSIONS !== undefined) {
+      console.warn(
+        `[warn] WEBTERM_MAX_SESSIONS="${Bun.env.WEBTERM_MAX_SESSIONS}" is not a positive integer, falling back to 5.`,
+      );
+    }
+    return 5;
+  }
+  return parsed;
+})();
+
+/* Strop pro data, která čekají ve vlastní frontě, když socket nestíhá.
+   Není konfigurovatelný přes env — je to pojistka proti OOM, ne ladicí knob. */
+const maxPendingBytes = 4 * 1024 * 1024;
+
+/* Počet běžících PTY. Inkrementuje se až po úspěšném spawnu (tedy po auth),
+   dekrementuje se přesně jednou v close() podle příznaku `counted`. */
+let activeSessions = 0;
 
 /* Origin allowlist pro /pty upgrade. Mimo produkci přidáváme loopback na
    aktuálním portu, ať jde dev instance otevřít z prohlížeče bez konfigurace. */
@@ -110,6 +132,21 @@ async function handleTemplatesApi(
   const collectionPath = pathname === "/api/templates";
   const itemMatch = pathname.match(/^\/api\/templates\/(\d+)$/);
 
+  try {
+    return await routeTemplatesApi(req, url, collectionPath, itemMatch);
+  } catch (err) {
+    /* Detail chyby SQLite patří do logu, ne do odpovědi. */
+    console.error(`[db] templates API failed ${req.method} ${pathname}`, err);
+    return jsonResponse({ error: "Internal error" }, { status: 500 });
+  }
+}
+
+async function routeTemplatesApi(
+  req: Request,
+  url: URL,
+  collectionPath: boolean,
+  itemMatch: RegExpMatchArray | null,
+): Promise<Response> {
   if (collectionPath && req.method === "GET") {
     const includeDeleted = url.searchParams.get("include_deleted") === "1";
     return jsonResponse({ templates: templatesStore.list({ includeDeleted }) });
@@ -158,9 +195,71 @@ type WsData = {
   maxTimer: ReturnType<typeof setTimeout> | null;
   authTimer: ReturnType<typeof setTimeout> | null;
   authed: boolean;
+  /* true mezi úspěšným spawnem a close() — brání dvojímu dekrementu. */
+  counted: boolean;
+  /* Fronta výstupu, která se nevešla do socketu (viz sendOutput/drain). */
+  pending: string[];
+  pendingBytes: number;
+  backpressured: boolean;
   remote: string;
   path: string;
 };
+
+function newWsData(remote: string, path: string): WsData {
+  return {
+    pty: null,
+    idleTimer: null,
+    maxTimer: null,
+    authTimer: null,
+    authed: false,
+    counted: false,
+    pending: [],
+    pendingBytes: 0,
+    backpressured: false,
+    remote,
+    path,
+  };
+}
+
+/* Výstup z PTY neposíláme naslepo: Bun vrací -1 (zpráva zařazena kvůli
+   backpressure) nebo 0 (zahozena). Od první takové odpovědi jdou další chunky
+   do vlastní fronty, kterou vyprázdní websocket.drain(). Když fronta přeteče,
+   relaci ukončíme — radši zavřený terminál než OOM serveru. */
+function sendOutput(ws: Bun.ServerWebSocket<WsData>, payload: string): void {
+  const data = ws.data;
+
+  if (!data.backpressured) {
+    const result = ws.send(payload);
+    if (result > 0) return;
+    data.backpressured = true;
+    /* -1 = Bun si zprávu podržel sám, do fronty ji už nedáváme (jinak by
+       se odeslala dvakrát). 0 = zahozena, ta do fronty patří. */
+    if (result === -1) return;
+  }
+
+  data.pending.push(payload);
+  data.pendingBytes += Buffer.byteLength(payload);
+
+  if (data.pendingBytes > maxPendingBytes) {
+    console.warn(
+      `[ws] output buffer overflow from=${data.remote} bytes=${data.pendingBytes}, closing`,
+    );
+    data.pending.length = 0;
+    data.pendingBytes = 0;
+    try {
+      ws.send(
+        encodeServerMessage({ type: "error", message: "Output buffer overflow" }),
+      );
+    } catch {
+      // best effort — socket už nemusí brát data
+    }
+    /* Zavřít dřív než zabít PTY: kill() spustí onExit, který by socket
+       stihl zavřít s 1000 a klient by důvod 4002 nikdy neviděl.
+       PTY pak stejně ukončí close handler, kill() je jen pojistka. */
+    ws.close(4002, "output buffer overflow");
+    data.pty?.kill();
+  }
+}
 
 function clearTimers(data: WsData) {
   if (data.idleTimer) {
@@ -198,6 +297,21 @@ function startSession(ws: Bun.ServerWebSocket<WsData>): void {
   const cols = 100;
   const rows = 30;
 
+  /* Kontrola v fetch() je z principu závodivá (PTY vzniká až po auth),
+     takže strop ověřujeme ještě jednou těsně před spawnem. */
+  if (activeSessions >= maxSessions) {
+    console.warn(
+      `[pty] session cap reached (${activeSessions}/${maxSessions}) from=${ws.data.remote}`,
+    );
+    try {
+      ws.send(encodeServerMessage({ type: "error", message: "Too many sessions" }));
+    } catch {
+      // best effort
+    }
+    ws.close(4003, "too many sessions");
+    return;
+  }
+
   console.log(`[pty] open from=${ws.data.remote} shell=${shell} cwd=${cwd}`);
 
   const resetIdle = () => {
@@ -209,27 +323,48 @@ function startSession(ws: Bun.ServerWebSocket<WsData>): void {
     }, idleTimeoutMs);
   };
 
-  ws.data.pty = createPtySession({
-    shell,
-    cwd,
-    cols,
-    rows,
-    onData: (data) => ws.send(encodeServerMessage({ type: "output", data })),
-    onExit: ({ exitCode, signal }) => {
+  /* Spawn může selhat (neexistující shell, vyčerpané PTY, chybějící cwd).
+     Socket pak zůstane bez PTY a `counted` se nenastaví, takže close()
+     nemá co uklízet ani co dekrementovat. */
+  try {
+    ws.data.pty = createPtySession({
+      shell,
+      cwd,
+      cols,
+      rows,
+      onData: (data) =>
+        sendOutput(ws, encodeServerMessage({ type: "output", data })),
+      onExit: ({ exitCode, signal }) => {
+        ws.send(
+          encodeServerMessage({
+            type: "exit",
+            code: exitCode ?? null,
+            signal: signal != null ? String(signal) : null,
+          }),
+        );
+        try {
+          ws.close(1000, "pty exited");
+        } catch {
+          // ws may already be closed
+        }
+      },
+    });
+  } catch (err) {
+    console.error("[pty] spawn failed", err);
+    ws.data.pty = null;
+    try {
       ws.send(
-        encodeServerMessage({
-          type: "exit",
-          code: exitCode ?? null,
-          signal: signal != null ? String(signal) : null,
-        }),
+        encodeServerMessage({ type: "error", message: "Shell failed to start" }),
       );
-      try {
-        ws.close(1000, "pty exited");
-      } catch {
-        // ws may already be closed
-      }
-    },
-  });
+    } catch {
+      // best effort
+    }
+    ws.close(1011, "shell failed");
+    return;
+  }
+
+  activeSessions += 1;
+  ws.data.counted = true;
 
   ws.data.maxTimer = setTimeout(() => {
     console.log("[pty] max session reached, closing");
@@ -251,9 +386,18 @@ const wasmFile = Bun.file("node_modules/@wterm/core/wasm/wterm.wasm");
 const server = Bun.serve<WsData>({
   hostname: host,
   port,
+  development: Bun.env.NODE_ENV !== "production",
+  error(err) {
+    console.error(err);
+    return new Response("Internal error", { status: 500 });
+  },
   routes: {
     "/": index,
-    "/healthz": () => Response.json({ ok: true }),
+    /* maxSessions je tu kvůli klientovi: neúspěšný upgrade prohlížeč hlásí
+       jen jako "socket se neotevřel", tohle je jediný bezpečný způsob, jak
+       pozná plný server od odmítnutého tokenu. */
+    "/healthz": () =>
+      Response.json({ ok: true, sessions: activeSessions, maxSessions }),
     "/wterm.wasm": () =>
       new Response(wasmFile, {
         headers: { "content-type": "application/wasm" },
@@ -273,18 +417,20 @@ const server = Bun.serve<WsData>({
         return new Response("Forbidden", { status: 403 });
       }
 
+      /* Strop relací kontrolujeme ještě před upgradem, ať se plný server
+         pozná i obyčejným GETem (klient to tak rozlišuje od odmítnutého
+         tokenu). Definitivní kontrola je pak v startSession(). */
+      if (activeSessions >= maxSessions) {
+        console.warn(
+          `[pty] upgrade refused, session cap ${activeSessions}/${maxSessions} from=${ip}`,
+        );
+        return new Response("Too many sessions", { status: 503 });
+      }
+
       /* Token se tady nekontroluje — autorizuje až první frame `auth`
          na otevřeném socketu (viz websocket.open / websocket.message). */
       const upgraded = server.upgrade(req, {
-        data: {
-          pty: null,
-          idleTimer: null,
-          maxTimer: null,
-          authTimer: null,
-          authed: false,
-          remote: ip,
-          path: url.pathname,
-        } satisfies WsData,
+        data: newWsData(ip, url.pathname),
       });
       return upgraded
         ? undefined
@@ -353,11 +499,34 @@ const server = Bun.serve<WsData>({
       if (message.type === "resize")
         ws.data.pty?.resize(message.cols, message.rows);
     },
+    /* Socket se vyprázdnil — dopošleme, co čekalo ve frontě. */
+    drain(ws) {
+      const data = ws.data;
+      while (data.pending.length > 0) {
+        const chunk = data.pending[0]!;
+        const result = ws.send(chunk);
+        if (result === 0) return; // pořád nejde odeslat, zkusíme příště
+        data.pending.shift();
+        data.pendingBytes -= Buffer.byteLength(chunk);
+        if (result === -1) return; // Bun ji přijal, ale backpressure trvá
+      }
+      data.pendingBytes = 0;
+      data.backpressured = false;
+    },
     close(ws, code, reason) {
+      /* Sockety, které nikdy nedostaly PTY (odmítnutý token, timeout,
+         plný server), logujeme pod [ws] — [pty] close znamená shell. */
+      const prefix = ws.data.pty ? "[pty]" : "[ws]";
       console.log(
-        `[pty] close from=${ws.data.remote} code=${code} reason=${reason || "(none)"}`,
+        `${prefix} close from=${ws.data.remote} code=${code} reason=${reason || "(none)"}`,
       );
+      if (ws.data.counted) {
+        ws.data.counted = false;
+        activeSessions = Math.max(0, activeSessions - 1);
+      }
       clearTimers(ws.data);
+      ws.data.pending.length = 0;
+      ws.data.pendingBytes = 0;
       ws.data.pty?.kill();
       ws.data.pty = null;
     },
