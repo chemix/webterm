@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  createPtySession,
-  sanitizeEnv,
-  type PtySession,
-} from "../src/pty-session";
+import { sanitizeEnv } from "../src/pty-session";
 
 describe("sanitizeEnv", () => {
   test("strips WEBTERM_TOKEN and every other WEBTERM_* variable", () => {
@@ -103,50 +99,47 @@ describe("sanitizeEnv", () => {
 });
 
 /* Integrační test: sanitizeEnv sám o sobě nestačí (bun-pty zděděné prostředí
-   jen doplňuje), takže se ptáme skutečného shellu v PTY, co vidí. */
-describe("createPtySession env isolation", () => {
-  test("spawned shell sees neither WEBTERM_* nor unrelated secrets", async () => {
-    process.env.WEBTERM_TOKEN = "canary-secret";
-    process.env.MY_CANARY = "leaked";
+   jen doplňuje), takže se ptáme skutečného shellu v PTY, co vidí.
 
-    let output = "";
-    let exited = false;
-    let session: PtySession;
-    try {
-      session = createPtySession({
-        shell: "/bin/bash",
-        cwd: "/tmp",
-        cols: 120,
-        rows: 40,
-        onData: (data) => {
-          output += data;
+   Musí to běžet v odděleném `bun` procesu: kanárky nastavené uvnitř testu
+   přes process.env Bun dětem neexportuje, takže by test prošel i po návratu
+   k děravé variantě. Tady jdou do prostředí potomka přes spawnSync({ env }),
+   což je přesně ta cesta, kterou v produkci jede systemd env soubor. */
+describe("createPtySession env isolation", () => {
+  test("spawned shell sees neither WEBTERM_* nor unrelated secrets", () => {
+    const probe = Bun.spawnSync(
+      [process.execPath, "run", `${import.meta.dir}/helpers/pty-env-probe.ts`],
+      {
+        cwd: import.meta.dir,
+        env: {
+          ...process.env,
+          WEBTERM_TOKEN: "canary-secret",
+          WEBTERM_DB_PATH: "/canary/db.sqlite",
+          MY_CANARY: "leaked-canary",
         },
-        onExit: () => {
-          exited = true;
-        },
-      });
-    } catch (err) {
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+
+    if (probe.exitCode === 2) {
       console.warn(
-        `[skip] PTY se v tomto prostředí nepodařilo alokovat, test přeskočen: ${err}`,
+        `[skip] PTY se v tomto prostředí nepodařilo alokovat, test přeskočen: ${probe.stderr.toString()}`,
       );
       return;
     }
 
-    try {
-      session.write("env\nexit\n");
-      const deadline = Date.now() + 5000;
-      while (!exited && !output.includes("HOME=") && Date.now() < deadline) {
-        await Bun.sleep(100);
-      }
+    expect(probe.exitCode).toBe(0);
+    const output = probe.stdout.toString();
 
-      expect(output).toContain("HOME=");
-      expect(output).not.toContain("canary-secret");
-      expect(output).not.toContain("MY_CANARY");
-      expect(output).not.toContain("WEBTERM_TOKEN");
-    } finally {
-      session.kill();
-      delete process.env.WEBTERM_TOKEN;
-      delete process.env.MY_CANARY;
-    }
-  }, 15_000);
+    /* Kontrola, že shell opravdu doběhl a vypsal prostředí. */
+    expect(output).toContain("HOME=");
+    expect(output).toContain("TERM=xterm-256color");
+
+    expect(output).not.toContain("canary-secret");
+    expect(output).not.toContain("MY_CANARY");
+    expect(output).not.toContain("leaked-canary");
+    expect(output).not.toContain("WEBTERM_TOKEN");
+    expect(output).not.toContain("WEBTERM_DB_PATH");
+  }, 30_000);
 });

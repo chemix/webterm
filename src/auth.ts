@@ -1,3 +1,14 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+
+/* Porovnání v konstantním čase. Oba řetězce nejdřív prožene SHA-256, takže
+   do timingSafeEqual jdou vždy dva 32bajtové buffery — funkce tím pádem
+   nemůže vyhodit výjimku kvůli různé délce a ani délka tokenu neuniká. */
+function constantTimeEquals(a: string, b: string): boolean {
+  const digestA = createHash("sha256").update(a, "utf8").digest();
+  const digestB = createHash("sha256").update(b, "utf8").digest();
+  return timingSafeEqual(digestA, digestB);
+}
+
 /* Jediné místo, kde se rozhoduje o platnosti tokenu. Placeholder "change-me"
    je vždycky neplatný — i když je WEBTERM_TOKEN nastavený právě na něj —
    a nenastavený / prázdný očekávaný token odmítá všechno. */
@@ -7,7 +18,7 @@ export function isValidToken(
 ): boolean {
   if (!expected || expected === "change-me") return false;
   if (!presented || presented === "change-me") return false;
-  return presented === expected;
+  return constantTimeEquals(presented, expected);
 }
 
 export function isAuthorized(url: URL, expectedToken: string | undefined): boolean {

@@ -1,32 +1,33 @@
 import index from "./client/index.html";
 import { isAllowedOrigin, isAuthorizedRequest, isValidToken } from "./auth";
+import { readIntEnv } from "./env";
 import { createPtySession, type PtySession } from "./pty-session";
 import { encodeServerMessage, parseClientMessage } from "./protocol";
-import { TemplatesStore, type TemplateInput } from "./templates-store";
+import { MAX_TEMPLATE_BODY_BYTES, parseTemplateInput } from "./template-input";
+import { TemplatesStore } from "./templates-store";
 
 const host = Bun.env.WEBTERM_HOST ?? "127.0.0.1";
-const port = Number(Bun.env.WEBTERM_PORT ?? "3030");
+/* Číselné limity čte readIntEnv — nesmyslná hodnota shodí start s konkrétní
+   hláškou místo toho, aby se tiše přepsala defaultem (viz src/env.ts). */
+const port = readIntEnv("WEBTERM_PORT", 3030, { min: 1, max: 65535 });
 const idleTimeoutMs =
-  Number(Bun.env.WEBTERM_IDLE_TIMEOUT_SECONDS ?? "900") * 1000;
+  readIntEnv("WEBTERM_IDLE_TIMEOUT_SECONDS", 900, { min: 1, max: 86400 }) * 1000;
 const maxSessionMs =
-  Number(Bun.env.WEBTERM_MAX_SESSION_SECONDS ?? "3600") * 1000;
+  readIntEnv("WEBTERM_MAX_SESSION_SECONDS", 3600, { min: 1, max: 86400 }) * 1000;
+const maxSessions = readIntEnv("WEBTERM_MAX_SESSIONS", 5, { min: 1, max: 1000 });
 const dbPath = Bun.env.WEBTERM_DB_PATH ?? "./webterm.sqlite";
 /* Kolik času má klient na první frame `auth` po otevření WebSocketu. */
 const authGraceMs = 5000;
-/* Nečitelná hodnota nesmí znamenat "bez limitu" — padáme na výchozích 5.
-   Pořádný readIntEnv s hláškou při startu přijde v 3.5. */
-const maxSessions = (() => {
-  const parsed = Number(Bun.env.WEBTERM_MAX_SESSIONS ?? "5");
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    if (Bun.env.WEBTERM_MAX_SESSIONS !== undefined) {
-      console.warn(
-        `[warn] WEBTERM_MAX_SESSIONS="${Bun.env.WEBTERM_MAX_SESSIONS}" is not a positive integer, falling back to 5.`,
-      );
-    }
-    return 5;
-  }
-  return parsed;
-})();
+/* Výstup z PTY drží relaci naživu (viz noteOutputActivity), ale idle timer
+   kvůli tomu nepřenastavujeme častěji než jednou za tento interval —
+   `tail -f` by jinak vytvářel setTimeout na každý řádek.
+
+   Musí se odvozovat od idle timeoutu: pevných 10 s by při
+   WEBTERM_IDLE_TIMEOUT_SECONDS < 10 znamenalo, že první povolený reset
+   přijde až po vypršení timeru, a nepřetržitý výstup by relaci neudržel
+   vůbec. Polovina timeoutu dává jistotu, že mezi dvěma resety je vždycky
+   aspoň jedna rezerva navíc. */
+const idleResetThrottleMs = Math.min(10_000, Math.floor(idleTimeoutMs / 2));
 
 /* Strop pro data, která čekají ve vlastní frontě, když socket nestíhá.
    Není konfigurovatelný přes env — je to pojistka proti OOM, ne ladicí knob. */
@@ -94,26 +95,45 @@ function jsonResponse(data: unknown, init: ResponseInit = {}): Response {
   });
 }
 
-function parseTemplateInput(body: unknown): TemplateInput | null {
-  if (!body || typeof body !== "object") return null;
-  const b = body as Record<string, unknown>;
-  if (typeof b.label !== "string" || !b.label.trim()) return null;
-  if (typeof b.command !== "string" || !b.command.trim()) return null;
-  const tags = Array.isArray(b.tags)
-    ? b.tags.filter((t): t is string => typeof t === "string")
-    : [];
-  return {
-    label: b.label.trim(),
-    command: b.command,
-    description: typeof b.description === "string" ? b.description : "",
-    example: typeof b.example === "string" ? b.example : "",
-    category: typeof b.category === "string" ? b.category : "",
-    tags,
-    shortcut:
-      typeof b.shortcut === "string" && b.shortcut.trim()
-        ? b.shortcut.trim()
-        : null,
-  };
+/* Tělo requestu čteme s limitem: Content-Length (když ho klient pošle)
+   odmítneme rovnou, jinak stopneme až po načtení textu. Streamovací kontrolu
+   tady nemáme — proti opravdu velkému chunked tělu chrání Bun vlastním
+   maxRequestBodySize a nginx client_max_body_size. */
+type JsonBodyResult =
+  | { ok: true; value: unknown }
+  | { ok: false; response: Response };
+
+async function readJsonBody(req: Request): Promise<JsonBodyResult> {
+  const tooLarge = (): JsonBodyResult => ({
+    ok: false,
+    response: jsonResponse({ error: "Payload too large" }, { status: 413 }),
+  });
+  const invalid = (): JsonBodyResult => ({
+    ok: false,
+    response: jsonResponse({ error: "Invalid body" }, { status: 400 }),
+  });
+
+  const declared = req.headers.get("content-length");
+  if (declared !== null) {
+    const length = Number(declared);
+    if (Number.isFinite(length) && length > MAX_TEMPLATE_BODY_BYTES) {
+      return tooLarge();
+    }
+  }
+
+  let text: string;
+  try {
+    text = await req.text();
+  } catch {
+    return invalid();
+  }
+  if (Buffer.byteLength(text) > MAX_TEMPLATE_BODY_BYTES) return tooLarge();
+
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return invalid();
+  }
 }
 
 async function handleTemplatesApi(
@@ -153,8 +173,9 @@ async function routeTemplatesApi(
   }
 
   if (collectionPath && req.method === "POST") {
-    const body = await req.json().catch(() => null);
-    const input = parseTemplateInput(body);
+    const body = await readJsonBody(req);
+    if (!body.ok) return body.response;
+    const input = parseTemplateInput(body.value);
     if (!input) return jsonResponse({ error: "Invalid body" }, { status: 400 });
     const created = templatesStore.create(input);
     return jsonResponse({ template: created }, { status: 201 });
@@ -164,8 +185,9 @@ async function routeTemplatesApi(
     const id = Number(itemMatch[1]);
 
     if (req.method === "PATCH" || req.method === "PUT") {
-      const body = await req.json().catch(() => null);
-      const input = parseTemplateInput(body);
+      const body = await readJsonBody(req);
+      if (!body.ok) return body.response;
+      const input = parseTemplateInput(body.value);
       if (!input)
         return jsonResponse({ error: "Invalid body" }, { status: 400 });
       const updated = templatesStore.update(id, input);
@@ -201,6 +223,8 @@ type WsData = {
   pending: string[];
   pendingBytes: number;
   backpressured: boolean;
+  /* Date.now() posledního přenastavení idle timeru — škrtí resety z výstupu. */
+  lastIdleResetAt: number;
   remote: string;
   path: string;
 };
@@ -216,9 +240,38 @@ function newWsData(remote: string, path: string): WsData {
     pending: [],
     pendingBytes: 0,
     backpressured: false,
+    lastIdleResetAt: 0,
     remote,
     path,
   };
+}
+
+/* Jediné místo, kde se zapíná idle timer — volá ho startSession(), příchozí
+   frame v message() i výstup z PTY. */
+function resetIdle(ws: Bun.ServerWebSocket<WsData>): void {
+  const data = ws.data;
+  if (data.idleTimer) clearTimeout(data.idleTimer);
+  data.lastIdleResetAt = Date.now();
+  data.idleTimer = setTimeout(() => {
+    console.log("[pty] idle timeout reached, closing session");
+    ws.send(encodeServerMessage({ type: "error", message: "Idle timeout" }));
+    ws.close(4000, "idle timeout");
+  }, idleTimeoutMs);
+}
+
+/* "Idle" znamená bez vstupu *i* bez výstupu: dlouhý build nebo `tail -f`
+   relaci drží naživu. Aby to neznamenalo nový setTimeout na každý chunk,
+   timer se z výstupu přenastaví nejvýš jednou za idleResetThrottleMs.
+
+   lastIdleResetAt posouvá *každý* reset (start relace i příchozí frame), takže
+   po delším tichu je rozdíl vždycky větší než okno a první chunk timer
+   přenastaví okamžitě. Před spawnem je idleTimer null a nulová počáteční
+   hodnota se tím pádem nikdy neporovnává. */
+function noteOutputActivity(ws: Bun.ServerWebSocket<WsData>): void {
+  const data = ws.data;
+  if (!data.idleTimer) return;
+  if (Date.now() - data.lastIdleResetAt < idleResetThrottleMs) return;
+  resetIdle(ws);
 }
 
 /* Výstup z PTY neposíláme naslepo: Bun vrací -1 (zpráva zařazena kvůli
@@ -314,15 +367,6 @@ function startSession(ws: Bun.ServerWebSocket<WsData>): void {
 
   console.log(`[pty] open from=${ws.data.remote} shell=${shell} cwd=${cwd}`);
 
-  const resetIdle = () => {
-    if (ws.data.idleTimer) clearTimeout(ws.data.idleTimer);
-    ws.data.idleTimer = setTimeout(() => {
-      console.log("[pty] idle timeout reached, closing session");
-      ws.send(encodeServerMessage({ type: "error", message: "Idle timeout" }));
-      ws.close(4000, "idle timeout");
-    }, idleTimeoutMs);
-  };
-
   /* Spawn může selhat (neexistující shell, vyčerpané PTY, chybějící cwd).
      Socket pak zůstane bez PTY a `counted` se nenastaví, takže close()
      nemá co uklízet ani co dekrementovat. */
@@ -332,8 +376,10 @@ function startSession(ws: Bun.ServerWebSocket<WsData>): void {
       cwd,
       cols,
       rows,
-      onData: (data) =>
-        sendOutput(ws, encodeServerMessage({ type: "output", data })),
+      onData: (data) => {
+        noteOutputActivity(ws);
+        sendOutput(ws, encodeServerMessage({ type: "output", data }));
+      },
       onExit: ({ exitCode, signal }) => {
         ws.send(
           encodeServerMessage({
@@ -377,7 +423,7 @@ function startSession(ws: Bun.ServerWebSocket<WsData>): void {
     ws.close(4001, "max session");
   }, maxSessionMs);
 
-  resetIdle();
+  resetIdle(ws);
   ws.send(encodeServerMessage({ type: "ready", cols, rows, cwd }));
 }
 
@@ -398,9 +444,15 @@ const server = Bun.serve<WsData>({
        pozná plný server od odmítnutého tokenu. */
     "/healthz": () =>
       Response.json({ ok: true, sessions: activeSessions, maxSessions }),
+    /* Obsah wasm se mění jen s upgradem @wterm/core, a klient si na URL
+       věší ?v=<verze balíčku> (viz terminal-panel.tsx), takže se smí
+       cachovat natrvalo. Query string cestu routy neovlivňuje. */
     "/wterm.wasm": () =>
       new Response(wasmFile, {
-        headers: { "content-type": "application/wasm" },
+        headers: {
+          "content-type": "application/wasm",
+          "cache-control": "public, max-age=31536000, immutable",
+        },
       }),
   },
   async fetch(req, server) {
@@ -485,15 +537,8 @@ const server = Bun.serve<WsData>({
         return;
       }
 
-      if (ws.data.idleTimer) {
-        clearTimeout(ws.data.idleTimer);
-        ws.data.idleTimer = setTimeout(() => {
-          ws.send(
-            encodeServerMessage({ type: "error", message: "Idle timeout" }),
-          );
-          ws.close(4000, "idle timeout");
-        }, idleTimeoutMs);
-      }
+      /* Jen když už relace běží — socket bez PTY nemá co držet naživu. */
+      if (ws.data.idleTimer) resetIdle(ws);
 
       if (message.type === "input") ws.data.pty?.write(message.data);
       if (message.type === "resize")

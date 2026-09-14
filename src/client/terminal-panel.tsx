@@ -3,6 +3,13 @@ import { Terminal, useTerminal } from "@wterm/react";
 import type { ConnectionStatus } from "./App";
 import type { Template } from "../template-types";
 import { TemplatesModal } from "./templates-modal";
+/* Verze balíčku, ze kterého wasm pochází — server ho servíruje s
+   `Cache-Control: immutable`, takže upgrade @wterm/core musí změnit URL,
+   jinak by prohlížeč držel starý binárku. Relativní cesta schválně:
+   @wterm/core svůj package.json v "exports" nemá. */
+import { version as wtermCoreVersion } from "../../node_modules/@wterm/core/package.json";
+
+const wasmUrl = `/wterm.wasm?v=${wtermCoreVersion}`;
 
 type ClientMessage =
   | { type: "auth"; token: string }
@@ -696,7 +703,7 @@ export function TerminalPanel({
           cols={terminalSize.cols}
           rows={terminalSize.rows}
           cursorBlink
-          wasmUrl="/wterm.wasm"
+          wasmUrl={wasmUrl}
           onData={handleData}
           onResize={handleResize}
           onError={(err) => onStatus("error", String(err))}
