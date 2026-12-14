@@ -429,6 +429,7 @@ export function TerminalPanel({
       if ((event.ctrlKey || event.metaKey) && key === "k") {
         event.preventDefault();
         if (!isSocketOpen) return;
+        event.stopPropagation();
         setIsCommandPickerOpen((open) => !open);
         return;
       }
@@ -456,8 +457,9 @@ export function TerminalPanel({
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    // wterm stops propagation after encoding terminal input on the textarea.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [isCommandPickerOpen, isSocketOpen, term, categories]);
 
   const insertCommand = (command: string) => {

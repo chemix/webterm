@@ -82,9 +82,9 @@ export function createPtySession(options: PtySessionOptions): PtySession {
 
   const env = sanitizeEnv(process.env);
 
-  /* bun-pty volbu `env` do zděděného prostředí jen *přimíchá* — nativní část
-     ho nenahrazuje, takže samotný allowlist by byl k ničemu a WEBTERM_TOKEN
-     by v shellu byl vidět. Shell proto spouštíme přes `env -i`, které
+  /* Starší bun-pty (<0.5) volbu `env` do zděděného prostředí jen přimíchávalo.
+     Od 0.5 ho nahrazuje, ale ověřený explicitní launcher ponecháváme:
+     shell spouštíme přes `env -i`, které
      prostředí opravdu vyprázdní a hned se exekne pryč: v PTY tak zůstane
      přímo bash (stejné chování, stejné exit kódy, stejné cwd). */
   const child: IPty = spawn(

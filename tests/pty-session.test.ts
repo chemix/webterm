@@ -98,8 +98,8 @@ describe("sanitizeEnv", () => {
   });
 });
 
-/* Integrační test: sanitizeEnv sám o sobě nestačí (bun-pty zděděné prostředí
-   jen doplňuje), takže se ptáme skutečného shellu v PTY, co vidí.
+/* Integrační test: sanitizeEnv sám o sobě nestačí (starší bun-pty zděděné
+   prostředí jen doplňovalo), takže se ptáme skutečného shellu v PTY, co vidí.
 
    Musí to běžet v odděleném `bun` procesu: kanárky nastavené uvnitř testu
    přes process.env Bun dětem neexportuje, takže by test prošel i po návratu
