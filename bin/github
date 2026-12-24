@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Zkontroluje repo, spustí testy a pushne master na GitHub.
+#   ./bin/github           kontroly + testy + push
+#   ./bin/github --check   jen kontroly + testy, bez pushe
+set -euo pipefail
+
+BRANCH=master
+REMOTE=origin
+# Lokální seznam zakázaných výrazů (regex na řádek, # je komentář).
+PATTERNS=.dev/private-patterns.txt
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+step() { printf '\n==> %s\n' "$*"; }
+die() { printf '\nCHYBA: %s\n' "$*" >&2; exit 1; }
+
+push=1
+case "${1:-}" in
+  "") ;;
+  --check) push=0 ;;
+  *) die "Neznámý parametr: $1 (použití: ./bin/github [--check])" ;;
+esac
+
+step "Kontrola gitu"
+current=$(git branch --show-current)
+[[ $current == "$BRANCH" ]] || die "Jsi na větvi '${current:-detached HEAD}', čekám '$BRANCH'."
+
+dirty=$(git status --porcelain)
+[[ -z $dirty ]] || die "Pracovní strom není čistý:"$'\n'"$dirty"
+
+git remote get-url --push "$REMOTE" >/dev/null 2>&1 || die "Chybí remote '$REMOTE'."
+git fetch --quiet --prune "$REMOTE" || die "Nejde načíst stav z '$REMOTE'."
+
+range=HEAD
+if git rev-parse --verify --quiet "refs/remotes/$REMOTE/$BRANCH" >/dev/null; then
+  git merge-base --is-ancestor "$REMOTE/$BRANCH" HEAD ||
+    die "$REMOTE/$BRANCH obsahuje commity, které lokálně nemáš. Nejdřív je začleň."
+  range="$REMOTE/$BRANCH..HEAD"
+fi
+
+count=$(git rev-list --count "$range")
+if [[ $count == 0 ]]; then
+  echo "Není co pushovat."
+  exit 0
+fi
+echo "Commitů k odeslání: $count"
+git --no-pager log --oneline "$range"
+
+step "Kontrola soukromých dat"
+# Všechny soubory, které se v odesílaných commitech objeví, i když je pozdější
+# commit zase smaže.
+private_files=$(git log --format= --name-only "$range" |
+  grep -E '(^|/)\.env($|\.)|^\.(dev|claude|codex|agents)/|\.sqlite($|-)|\.(pem|key)$' |
+  grep -vE '(^|/)\.env\.example$' | sort -u || true)
+[[ -z $private_files ]] || die "V commitech jsou soukromé soubory:"$'\n'"$private_files"
+
+if [[ -f $PATTERNS ]]; then
+  # Prázdný řádek by v grep -f odpovídal všemu.
+  patterns=$(grep -vE '^[[:space:]]*(#|$)' "$PATTERNS" || true)
+  [[ -n $patterns ]] || die "$PATTERNS je prázdný."
+  # Zprávy, autoři, názvy souborů a přidané řádky.
+  hits=$({
+    git log --format='%h %an %ae %cn %ce%n%B' --name-only "$range"
+    git log --format= -p --text "$range" | grep -a '^+' || true
+  } | grep -aniE -f <(printf '%s\n' "$patterns") | cut -c1-200 || true)
+  [[ -z $hits ]] || die "Odesílané commity obsahují soukromé údaje:"$'\n'"$hits"
+  echo "V pořádku."
+else
+  echo "Pozor: $PATTERNS neexistuje, kontrola výrazů se přeskakuje."
+fi
+
+step "Testy"
+bun install --frozen-lockfile
+bun test
+bun run typecheck
+
+# Testuje se pracovní strom, pushuje se HEAD: musí být pořád stejné.
+[[ -z $(git status --porcelain) ]] || die "Testy změnily pracovní strom."
+
+if [[ $push == 0 ]]; then
+  step "Kontroly prošly, push přeskočen (--check)"
+  exit 0
+fi
+
+step "Push na $REMOTE/$BRANCH"
+git push --set-upstream "$REMOTE" "$BRANCH"

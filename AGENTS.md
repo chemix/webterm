@@ -14,6 +14,7 @@ If a `.dev/` directory exists, read `.dev/AGENTS.md` first: it holds the deploym
 - `bun test` — run all tests
 - `bun test tests/auth.test.ts` — run a single file
 - `bun test -t "rejects missing token"` — run a single test by name
+- `./bin/github` — check git state and private data, run tests and typecheck, then push `master`; `--check` skips the push
 
 TypeScript is bundler-mode with `noEmit: true` — `tsc` is not part of the build. Bun bundles the client transparently via the HTML imports in `server.ts`; there is no Vite/webpack/esbuild step.
 
