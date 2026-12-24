@@ -2,6 +2,7 @@
   "name": "webterm",
   "module": "src/server.ts",
   "type": "module",
+  "license": "MIT",
   "private": true,
   "engines": {
     "bun": ">=1.4.0"
