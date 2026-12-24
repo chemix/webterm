@@ -28,20 +28,13 @@ current=$(git branch --show-current)
 dirty=$(git status --porcelain)
 [[ -z $dirty ]] || die "Pracovní strom není čistý:"$'\n'"$dirty"
 
-url=$(git remote get-url --push "$REMOTE" 2>/dev/null) || die "Chybí remote '$REMOTE'."
-[[ $url != http* ]] || die "Remote '$REMOTE' nepoužívá SSH: $url"
+url=$(git config "remote.$REMOTE.url") || die "Chybí remote '$REMOTE'."
+[[ $url == git@github.com:* ]] || die "Remote '$REMOTE' není SSH adresa GitHubu: $url"
 
-# Bez běžícího ssh-agenta by se ssh ptalo na heslo ke klíči dvakrát (fetch
-# a push). Dočasný agent si klíč podrží jen do konce skriptu.
-agent=0
-ssh-add -l >/dev/null 2>&1 || agent=$?
-if [[ $agent == 2 ]]; then
-  eval "$(ssh-agent -s)" >/dev/null
-  trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
-  export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o AddKeysToAgent=yes"
-fi
-
-git fetch --quiet --prune "$REMOTE" || die "Nejde načíst stav z '$REMOTE'. Ověř přístup: ssh -T git@github.com"
+# Stav se čte z veřejné HTTPS adresy, takže klíč je potřeba až pro push.
+GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --quiet --prune \
+  "https://github.com/${url#git@github.com:}" "+refs/heads/*:refs/remotes/$REMOTE/*" ||
+  die "Nejde načíst stav z GitHubu."
 
 range=HEAD
 if git rev-parse --verify --quiet "refs/remotes/$REMOTE/$BRANCH" >/dev/null; then
@@ -95,4 +88,6 @@ if [[ $push == 0 ]]; then
 fi
 
 step "Push na $REMOTE/$BRANCH"
+# Heslo ke klíči zadává vždy člověk: žádný agent, žádné ukládání klíče.
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o IdentityAgent=none -o AddKeysToAgent=no"
 git push --set-upstream "$REMOTE" "$BRANCH"
