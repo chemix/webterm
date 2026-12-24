@@ -42,3 +42,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 webterm.sqlite
 webterm.sqlite-shm
 webterm.sqlite-wal
+
+# Local-only docs, backups and data (never published)
+.dev/
