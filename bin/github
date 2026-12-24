@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zkontroluje repo, spustí testy a pushne master na GitHub.
+# Zkontroluje repo, spustí testy a pushne master na GitHub přes SSH.
 #   ./bin/github           kontroly + testy + push
 #   ./bin/github --check   jen kontroly + testy, bez pushe
 set -euo pipefail
@@ -28,8 +28,20 @@ current=$(git branch --show-current)
 dirty=$(git status --porcelain)
 [[ -z $dirty ]] || die "Pracovní strom není čistý:"$'\n'"$dirty"
 
-git remote get-url --push "$REMOTE" >/dev/null 2>&1 || die "Chybí remote '$REMOTE'."
-git fetch --quiet --prune "$REMOTE" || die "Nejde načíst stav z '$REMOTE'."
+url=$(git remote get-url --push "$REMOTE" 2>/dev/null) || die "Chybí remote '$REMOTE'."
+[[ $url != http* ]] || die "Remote '$REMOTE' nepoužívá SSH: $url"
+
+# Bez běžícího ssh-agenta by se ssh ptalo na heslo ke klíči dvakrát (fetch
+# a push). Dočasný agent si klíč podrží jen do konce skriptu.
+agent=0
+ssh-add -l >/dev/null 2>&1 || agent=$?
+if [[ $agent == 2 ]]; then
+  eval "$(ssh-agent -s)" >/dev/null
+  trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+  export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o AddKeysToAgent=yes"
+fi
+
+git fetch --quiet --prune "$REMOTE" || die "Nejde načíst stav z '$REMOTE'. Ověř přístup: ssh -T git@github.com"
 
 range=HEAD
 if git rev-parse --verify --quiet "refs/remotes/$REMOTE/$BRANCH" >/dev/null; then
